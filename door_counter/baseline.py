@@ -18,6 +18,7 @@ import cv2
 
 from door_counter import engine
 from door_counter.engine import DoorCounter, DoorSettings, fit_frame
+from door_counter.scoring import DEFAULT_TOLERANCE, Event, format_score, load_truth, score_events
 from door_counter.sources import ensure_sample
 
 
@@ -28,6 +29,7 @@ class Row:
     counted: set[int]
     events: list[tuple[int, str]]
     visible: int
+    at: float = 0.0  # seconds into the clip
 
 
 def summarise(rows: list[Row], *, warmup: int = 5, truth: int | None = None, budget: int = 0) -> dict:
@@ -95,6 +97,9 @@ def run(clip: Path, settings: DoorSettings, *, limit: int) -> list[Row]:
         raise SystemExit(f"Could not open {clip}")
     counter = DoorCounter()
     rows: list[Row] = []
+    clip_fps = capture.get(cv2.CAP_PROP_FPS)
+    if not clip_fps or clip_fps != clip_fps or clip_fps < 1:
+        clip_fps = 25.0
     try:
         while limit <= 0 or len(rows) < limit:
             ok, frame = capture.read()
@@ -111,6 +116,7 @@ def run(clip: Path, settings: DoorSettings, *, limit: int) -> list[Row]:
                     counted=set(counter._counted_ids),
                     events=[(event.track_id, event.direction) for event in result.events],
                     visible=result.visible,
+                    at=len(rows) / clip_fps,
                 )
             )
             if len(rows) % 25 == 0:
@@ -167,6 +173,11 @@ def bench(clip: Path, settings: DoorSettings, passes: int, frames: int, thread_o
         counter.close()
 
 
+def counted_events(rows: list[Row]) -> list[Event]:
+    """Every crossing the counter made, stamped with its time in the clip."""
+    return [Event(row.at, direction) for row in rows for _track, direction in row.events]
+
+
 def report(summary: dict, clip: Path) -> None:
     error = summary["error"]
     line = (
@@ -200,6 +211,18 @@ def main() -> None:
     parser.add_argument("--source", default="sample", help="Video path, or 'sample' for the bundled clip.")
     parser.add_argument("--model", default="yolo26s.pt")
     parser.add_argument("--truth", type=int, default=None, help="Crossings a person counted by hand.")
+    parser.add_argument(
+        "--truth-file",
+        type=Path,
+        default=None,
+        help="Text file, one '<seconds> <in|out>' per line. Scores every crossing, not just the total.",
+    )
+    parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=DEFAULT_TOLERANCE,
+        help="Seconds a counted crossing may differ from the true one.",
+    )
     parser.add_argument("--limit", type=int, default=0, help="Stop after this many frames.")
     parser.add_argument("--warmup", type=int, default=5, help="Frames dropped before timing.")
     parser.add_argument("--bench", type=int, default=0, help="Extra passes for a stable ms/frame.")
@@ -231,6 +254,10 @@ def main() -> None:
         summarise(rows, warmup=args.warmup, truth=args.truth, budget=engine.MAX_DET),
         clip,
     )
+    counted = counted_events(rows)
+    print("counted events  " + (", ".join(f"{e.direction}@{e.at:.1f}s" for e in counted) or "none"))
+    if args.truth_file is not None:
+        print(format_score(score_events(load_truth(args.truth_file), counted, args.tolerance)))
     if args.bench > 0:
         options = [int(value) for value in args.bench_threads.split(",") if value.strip()]
         bench(clip, settings, args.bench, args.bench_frames, options or [engine.THREADS])

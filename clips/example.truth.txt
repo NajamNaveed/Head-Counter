@@ -1,0 +1,6 @@
+# One line per real crossing, written while watching the clip:  <seconds> <in|out>
+# Time is the moment the head crosses the orange line, in seconds from the start of the clip.
+# Name it like the clip: walk-01.mp4 -> walk-01.truth.txt
+# A clip with nobody crossing is an empty file (comments only) and is just as valuable.
+4.5 in
+18.0 out

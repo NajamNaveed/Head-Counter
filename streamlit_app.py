@@ -256,7 +256,7 @@ _APP_CSS = """
 section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMainBlockContainer"] {
     padding-top: 3.4rem;
 }
-.block-container { padding-top: 1.1rem; padding-bottom: 1.6rem; max-width: 1280px; }
+.block-container { padding-top: 1.1rem; padding-bottom: 1.6rem; max-width: 1560px; }
 [data-testid="stSidebar"] { background: #FFFFFF; border-right: 1px solid #E7EAF0; }
 .ds-side {
     display: flex;
@@ -329,6 +329,8 @@ section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMain
     gap: 12px;
     margin: 0 0 0.9rem;
 }
+.dhc-board.side { grid-template-columns: 1fr 1fr; }
+.dhc-board.side .dhc-card { min-height: 104px; }
 .dhc-card {
     position: relative;
     background: #FFFFFF;
@@ -419,7 +421,8 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     border-radius: 16px;
     border-color: #E7EAF0 !important;
 }
-iframe[data-testid="stIFrame"] { height: 640px !important; }
+/* Fit the camera to the window: no scrolling to see the line or the floor. */
+iframe[data-testid="stIFrame"] { height: clamp(380px, calc(100vh - 12.5rem), 820px) !important; }
 button[data-testid="stBaseButton-primary"] {
     background: linear-gradient(90deg, #FF8A1A 0%, #FF5A00 100%) !important;
     border: none !important;
@@ -962,7 +965,7 @@ def _run_app() -> None:
             shown_inside = max(0, shown_in - shown_out)
             st.html(
                 f"""
-                <div class="dhc-board">
+                <div class="dhc-board side">
                     <article class="dhc-card in"><span>In</span><strong>{shown_in}</strong><em>Entered</em><i class="dhc-ico"></i></article>
                     <article class="dhc-card out"><span>Out</span><strong>{shown_out}</strong><em>Left</em><i class="dhc-ico"></i></article>
                     <article class="dhc-card here"><span>Inside</span><strong>{shown_inside}</strong><em>Past the line</em><i class="dhc-ico"></i></article>
@@ -970,8 +973,6 @@ def _run_app() -> None:
                 </div>
                 """
             )
-
-        live_metrics()
 
         def camera_view() -> None:
             """One stable viewer. Pushing a new st.image every 0.4s made Streamlit
@@ -1006,7 +1007,7 @@ def _run_app() -> None:
                         icon=":material/videocam:",
                     )
 
-        picture, record = st.columns([1.45, 0.7], gap="medium", vertical_alignment="top")
+        picture, record = st.columns([1.6, 1], gap="medium", vertical_alignment="top")
         with picture:
             camera_view()
 
@@ -1073,6 +1074,7 @@ def _run_app() -> None:
                     st.caption("Connect the door camera to start the count.")
 
         with record:
+            live_metrics()
             live_detail()
 
 

@@ -1,6 +1,7 @@
 import unittest
 
-from door_counter.baseline import Row, summarise
+from door_counter.baseline import Row, counted_events, summarise
+from door_counter.scoring import Event
 
 
 def _row(ms=20.0, seen=(), counted=(), events=(), visible=0) -> Row:
@@ -46,6 +47,14 @@ class SummariseTests(unittest.TestCase):
         self.assertEqual(summary["exited"], 1)
         self.assertEqual(summary["crossings"], 3)
         self.assertEqual(summary["error"], -1)
+
+    def test_counted_events_carry_their_time_in_the_clip(self) -> None:
+        rows = [
+            Row(ms=1.0, seen=[], counted=set(), events=[(1, "in")], visible=0, at=2.0),
+            Row(ms=1.0, seen=[], counted=set(), events=[], visible=0, at=2.1),
+            Row(ms=1.0, seen=[], counted=set(), events=[(2, "out")], visible=0, at=9.5),
+        ]
+        self.assertEqual(counted_events(rows), [Event(2.0, "in"), Event(9.5, "out")])
 
     def test_warmup_frames_do_not_set_the_timing(self) -> None:
         rows = [_row(ms=900.0)] + [_row(ms=20.0) for _ in range(9)]
