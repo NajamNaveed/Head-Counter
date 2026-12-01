@@ -1,0 +1,58 @@
+import unittest
+
+from door_counter.baseline import Row, summarise
+
+
+def _row(ms=20.0, seen=(), counted=(), events=(), visible=0) -> Row:
+    return Row(
+        ms=ms,
+        seen=[(tid, 1.0, 1.0, 5.0, 9.0, 0.5) for tid in seen],
+        counted=set(counted),
+        events=list(events),
+        visible=visible,
+    )
+
+
+class SummariseTests(unittest.TestCase):
+    def test_seen_but_never_counted_is_named(self) -> None:
+        rows = [_row(seen=(3, 4, 7), counted=(3,)), _row(seen=(4, 7), counted=(4,))]
+        summary = summarise(rows)
+        self.assertEqual(summary["ids"], 3)
+        self.assertEqual(summary["counted_ids"], 2)
+        self.assertEqual(summary["missed"], [7])
+
+    def test_boxes_without_an_id_are_reported_apart(self) -> None:
+        rows = [_row(seen=(-1, -1, 5), counted=(5,))]
+        summary = summarise(rows)
+        self.assertEqual(summary["boxes"], 3)
+        self.assertEqual(summary["unconfirmed"], 2)
+        self.assertEqual(summary["ids"], 1)
+        self.assertEqual(summary["missed"], [])
+
+    def test_a_frame_that_fills_the_budget_is_flagged(self) -> None:
+        rows = [_row(seen=(1, 2, 3)), _row(seen=(1,)), _row(seen=(1, 2, 3, 4))]
+        summary = summarise(rows, budget=3)
+        self.assertEqual(summary["cap_bound"], 2)
+        self.assertEqual(summary["crowded"], 2)
+        self.assertEqual(summary["widest"], 4)
+
+    def test_crossings_are_scored_against_truth(self) -> None:
+        rows = [
+            _row(events=((1, "in"), (2, "in"))),
+            _row(events=((1, "out"),)),
+        ]
+        summary = summarise(rows, truth=4)
+        self.assertEqual(summary["entered"], 2)
+        self.assertEqual(summary["exited"], 1)
+        self.assertEqual(summary["crossings"], 3)
+        self.assertEqual(summary["error"], -1)
+
+    def test_warmup_frames_do_not_set_the_timing(self) -> None:
+        rows = [_row(ms=900.0)] + [_row(ms=20.0) for _ in range(9)]
+        summary = summarise(rows, warmup=1)
+        self.assertAlmostEqual(summary["p50"], 20.0)
+        self.assertAlmostEqual(summary["p95"], 20.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

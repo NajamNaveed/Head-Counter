@@ -1,0 +1,50 @@
+name: door-counter
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: door_counter
+    ports:
+      # 5433 matches door_counter/db.py DEFAULT_URL, so host tools still connect.
+      - "5433:5432"
+    volumes:
+      # A named volume, not ./data: Postgres on a Windows bind mount is slow
+      # and loses its socket permissions.
+      - door_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d door_counter"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # The service name replaces 127.0.0.1 inside the container network.
+      DOOR_DATABASE_URL: postgresql://admin:admin@db:5432/door_counter
+      DOOR_VIEWER_BIND: 0.0.0.0
+      # Set to 1 to harvest the frames this build skips into ./data/mature.
+      DOOR_CAPTURE: "0"
+      DOOR_CAPTURE_LIMIT: "1500"
+    ports:
+      - "8501:8501"
+      - "8765:8765"
+    volumes:
+      # yolo26s.pt downloads here on first run and stays cached across rebuilds.
+      - ./models:/app/models
+      # Batch sheets, printed slips and data/mature training frames.
+      - ./data:/app/data
+      # The bundled walking clip, so the sample source needs no re-download.
+      - ./assets:/app/assets
+    # The worker process ships whole frames through multiprocessing queues.
+    shm_size: 512mb
+    restart: unless-stopped
+
+volumes:
+  door_pg:

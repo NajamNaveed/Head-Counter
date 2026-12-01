@@ -1,0 +1,19 @@
+# Door-counter ByteTrack: keep IDs longer across the doorway.
+# Measured over 19 configs on the walking clip (data/sweep_tracker.py).
+tracker_type: bytetrack
+# 0.25, not 0.12: ids handed out 23 -> 17, people seen but never counted 8 -> 2,
+# crossings unchanged at 6. 0.12/0.16/0.20 measured identical, 0.25/0.30
+# measured identical, 0.40 fell off (crossings 6 -> 4), so this sits on the
+# plateau with room away from the cliff.
+track_high_thresh: 0.25
+# Kept low on purpose: raising it lowers churn only by refusing to open tracks.
+# new_track_thresh 0.60 scored a perfect churn of 1.00 while tracking 6 of 17
+# visible people, and lost 3 crossings.
+new_track_thresh: 0.10
+track_low_thresh: 0.05
+# Kept: 0.60 tripled churn (20 -> 52 ids), 0.90 double-counted someone.
+match_thresh: 0.75
+# Inert: 30, 90, 180 and 360 gave byte-identical counts.
+track_buffer: 90
+fuse_score: True
+
