@@ -26,7 +26,7 @@ from door_counter.db import (
 )
 from door_counter.engine import DoorSettings
 from door_counter.session import CounterSession, running_session
-from door_counter.slip import open_slip, write_slip
+from door_counter.slip import render_slip, write_slip
 from door_counter.sources import list_cameras, preview_source, public_address
 
 _SESSION_BUILD = 43
@@ -62,6 +62,36 @@ def _retire_session(previous: CounterSession | None) -> None:
 
 def _choice(value: str | None, fallback: str) -> str:
     return value if value else fallback
+
+
+@st.dialog("Count slip", width="large")
+def _show_slip(batch_id: str) -> None:
+    """Show the slip in the browser the person is using.
+
+    The old button asked the *server* to open a browser window. On Docker, or
+    on any machine other than the one being looked at, that opens nothing, and
+    the page still said "opened". Here the slip is drawn on the page itself,
+    with a download as the way to keep or print a copy.
+    """
+    chosen = load_batch(batch_id)
+    if chosen is None:
+        st.error("That sheet could not be opened.")
+        return
+    page = render_slip(chosen)
+    try:
+        write_slip(chosen)  # keeps a copy in data/slips, as before
+    except OSError:
+        pass
+    st.download_button(
+        "Download slip",
+        data=page,
+        file_name=f"{chosen.id}.html",
+        mime="text/html",
+        icon=":material/download:",
+        on_click="ignore",
+        key="slip_download",
+    )
+    st.iframe(page, height=720)
 
 
 _CAMERA_HTML = """<!DOCTYPE html>
@@ -926,12 +956,7 @@ def _run_app() -> None:
                     slip_row = st.container(horizontal=True, gap="small")
                     with slip_row:
                         if st.button("Open slip", key="batch_slip", width="stretch", type="primary"):
-                            chosen = load_batch(str(picked))
-                            if chosen is None:
-                                st.error("That sheet could not be opened.")
-                            else:
-                                open_slip(write_slip(chosen))
-                                st.success(f"Count slip opened for {chosen.name}.")
+                            _show_slip(str(picked))
                         if st.button("Open batch", key="batch_open", width="stretch"):
                             opened = open_batch(str(picked))
                             if opened is not None:
