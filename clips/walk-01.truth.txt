@@ -1,0 +1,54 @@
+YOLO26s summary (fused): 120 layers, 9,496,140 parameters, 0 gradients, 20.9 GFLOPs
+  frame 25  visible=0
+  frame 50  visible=0
+  frame 75  visible=0
+  frame 100  visible=0
+  frame 125  visible=0
+  frame 150  visible=0
+  frame 175  visible=0
+  frame 200  visible=0
+  frame 225  visible=0
+  frame 250  visible=0
+  frame 275  visible=0
+  frame 300  visible=0
+  frame 325  visible=0
+  frame 350  visible=0
+  frame 375  visible=0
+  frame 400  visible=0
+  frame 425  visible=0
+  frame 450  visible=0
+  frame 475  visible=0
+  frame 500  visible=0
+  frame 525  visible=0
+  frame 550  visible=0
+  frame 575  visible=0
+  frame 600  visible=0
+  frame 625  visible=0
+  frame 650  visible=0
+  frame 675  visible=0
+  frame 700  visible=0
+  frame 725  visible=0
+  frame 750  visible=0
+  frame 775  visible=0
+  frame 800  visible=0
+  frame 825  visible=0
+  frame 850  visible=0
+  frame 875  visible=0
+  frame 900  visible=0
+config imgsz=512 fit=640 max_det=12 conf=0.08 iou=0.7 threads=2
+clip            clips\walk-01.mp4
+frames          919
+speed           p50 371.8 ms  p95 1182.3 ms  ->  2.7 fps
+person boxes    0 seen, 0 of them with no tracker id yet
+busiest frame   0 boxes at once, 0 frames with 3+ (0 at the max_det cap); the console peaked at 0 heads in view
+people          0 tracked ids, 0 reached the count; ids are 0.0x the busiest frame, so the tracker is re-naming people
+lost            0 seen and never counted
+counted         in=0  out=0  crossings=0
+truth           not given, pass --truth to score the clip
+counted events  none
+truth           0 crossings, counter gave 0
+right           0 counted at the right time and direction
+missed          0
+false counts    0
+wrong way       0
+recall          100.0%   precision 100.0%
