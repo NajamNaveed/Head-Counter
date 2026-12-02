@@ -91,7 +91,30 @@ def _pct(values: list[float], q: float) -> float:
     return float(values[index])
 
 
-def run(clip: Path, settings: DoorSettings, *, limit: int) -> list[Row]:
+def stamp(image, at: float, entered: int, exited: int, banner: str = "") -> None:
+    """Write the clip time and running counts on a preview frame, in place.
+
+    The time is there so a truth file can be written to the second by watching
+    the preview. A banner shows for a moment after each counted crossing.
+    """
+    cv2.rectangle(image, (0, 0), (250, 34), (0, 0, 0), -1)
+    cv2.putText(
+        image,
+        f"{at:5.1f}s   in {entered}   out {exited}",
+        (8, 24),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6,
+        (255, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
+    if banner:
+        height = image.shape[0]
+        cv2.rectangle(image, (0, height - 44), (image.shape[1], height), (0, 0, 0), -1)
+        cv2.putText(image, banner, (10, height - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (80, 255, 120), 2, cv2.LINE_AA)
+
+
+def run(clip: Path, settings: DoorSettings, *, limit: int, preview: Path | None = None) -> list[Row]:
     capture = cv2.VideoCapture(str(clip))
     if not capture.isOpened():
         raise SystemExit(f"Could not open {clip}")
@@ -100,6 +123,8 @@ def run(clip: Path, settings: DoorSettings, *, limit: int) -> list[Row]:
     clip_fps = capture.get(cv2.CAP_PROP_FPS)
     if not clip_fps or clip_fps != clip_fps or clip_fps < 1:
         clip_fps = 25.0
+    writer = None
+    banner, banner_until = "", -1
     try:
         while limit <= 0 or len(rows) < limit:
             ok, frame = capture.read()
@@ -107,7 +132,7 @@ def run(clip: Path, settings: DoorSettings, *, limit: int) -> list[Row]:
                 break
             started = cv2.getTickCount()
             fitted = fit_frame(frame)
-            result = counter.process(fitted, settings, annotate=False)
+            result = counter.process(fitted, settings, annotate=preview is not None)
             ms = (cv2.getTickCount() - started) / cv2.getTickFrequency() * 1000.0
             rows.append(
                 Row(
@@ -119,10 +144,24 @@ def run(clip: Path, settings: DoorSettings, *, limit: int) -> list[Row]:
                     at=len(rows) / clip_fps,
                 )
             )
+            if preview is not None:
+                index = len(rows) - 1
+                if result.events:
+                    names = ", ".join(event.direction.upper() for event in result.events)
+                    banner, banner_until = f"COUNTED {names}", index + int(clip_fps * 1.2)
+                shown = result.image
+                stamp(shown, rows[-1].at, result.entered, result.exited, banner if index <= banner_until else "")
+                if writer is None:
+                    preview.parent.mkdir(parents=True, exist_ok=True)
+                    height, width = shown.shape[:2]
+                    writer = cv2.VideoWriter(str(preview), cv2.VideoWriter_fourcc(*"mp4v"), clip_fps, (width, height))
+                writer.write(shown)
             if len(rows) % 25 == 0:
                 print(f"  frame {len(rows)}  visible={result.visible}", flush=True)
     finally:
         capture.release()
+        if writer is not None:
+            writer.release()
         counter.close()
     print(f"config imgsz={engine.IMGSZ} fit={engine.FIT_WIDTH} max_det={engine.MAX_DET} "
           f"conf={engine.DET_CONF} iou={engine.DET_IOU} threads={engine.THREADS}")
@@ -218,6 +257,13 @@ def main() -> None:
         help="Text file, one '<seconds> <in|out>' per line. Scores every crossing, not just the total.",
     )
     parser.add_argument(
+        "--preview",
+        type=Path,
+        default=None,
+        help="Also save a copy of the clip with boxes, the line, the clock and each counted crossing drawn on. "
+        "Drawing makes the run a little slower, so read speed from a run without it.",
+    )
+    parser.add_argument(
         "--tolerance",
         type=float,
         default=DEFAULT_TOLERANCE,
@@ -247,13 +293,15 @@ def main() -> None:
         model_name=args.model,
         counting=True,
     )
-    rows = run(clip, settings, limit=args.limit)
+    rows = run(clip, settings, limit=args.limit, preview=args.preview)
     if not rows:
         raise SystemExit(f"{clip} produced no frames")
     report(
         summarise(rows, warmup=args.warmup, truth=args.truth, budget=engine.MAX_DET),
         clip,
     )
+    if args.preview is not None:
+        print(f"preview         saved to {args.preview}")
     counted = counted_events(rows)
     print("counted events  " + (", ".join(f"{e.direction}@{e.at:.1f}s" for e in counted) or "none"))
     if args.truth_file is not None:

@@ -1,0 +1,3 @@
+# Written by watching the cut clip. Time = second the head crosses the line (47% down the picture).
+# Hallway camera: walking TOWARD the camera = out, walking AWAY from it (toward the chair) = in.
+# Empty hallway: nobody crosses, so no lines.

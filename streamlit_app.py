@@ -24,10 +24,18 @@ from door_counter.db import (
     load_active_camera,
     save_active_camera,
 )
-from door_counter.engine import DoorSettings
+from door_counter.engine import DoorSettings, resolve_model_path
 from door_counter.session import CounterSession, running_session
 from door_counter.slip import render_slip, write_slip
 from door_counter.sources import list_cameras, preview_source, public_address
+
+OPENVINO_MODEL = "yolo26s_openvino_model"
+OPENVINO_LABEL = "YOLO26 Small (OpenVINO, faster)"
+
+
+def openvino_ready() -> bool:
+    """True once the exported folder is in models/, so the choice never falls back unseen."""
+    return resolve_model_path(OPENVINO_MODEL).name == OPENVINO_MODEL
 
 _SESSION_BUILD = 43
 
@@ -656,6 +664,8 @@ def _run_app() -> None:
                 if model_label == "YOLO26 Medium"
                 else "yolo26n.pt"
                 if model_label == "YOLO26 Nano"
+                else OPENVINO_MODEL
+                if model_label == OPENVINO_LABEL
                 else "yolo26s.pt"
             ),
             counting=True,
@@ -904,8 +914,11 @@ def _run_app() -> None:
                 st.divider()
                 st.selectbox(
                     "Model",
-                    options=["YOLO26 Small", "YOLO26 Medium", "YOLO26 Nano"],
+                    options=["YOLO26 Small", "YOLO26 Medium", "YOLO26 Nano"]
+                    + ([OPENVINO_LABEL] if openvino_ready() else []),
                     key="model_label",
+                    help="The OpenVINO choice appears once models/yolo26s_openvino_model exists. "
+                    "Same detector, about twice as fast on this CPU.",
                 )
                 st.slider(
                     "Confidence",

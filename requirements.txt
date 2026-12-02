@@ -6,3 +6,4 @@ opencv-python>=4.10
 numpy>=1.26
 certifi>=2024.2
 psycopg[binary]>=3.2
+openvino>=2024.0

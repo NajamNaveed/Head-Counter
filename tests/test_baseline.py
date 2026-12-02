@@ -1,4 +1,10 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
 
 from door_counter.baseline import Row, counted_events, summarise
 from door_counter.scoring import Event
@@ -61,6 +67,53 @@ class SummariseTests(unittest.TestCase):
         summary = summarise(rows, warmup=1)
         self.assertAlmostEqual(summary["p50"], 20.0)
         self.assertAlmostEqual(summary["p95"], 20.0)
+
+
+
+class PreviewTests(unittest.TestCase):
+    def test_preview_clip_keeps_every_frame_and_draws_the_clock(self) -> None:
+        from door_counter import baseline
+        from door_counter.engine import DoorSettings
+
+        class Crossing:
+            track_id = 1
+            direction = "out"
+
+        class Result:
+            def __init__(self, image, events):
+                self.image, self.events = image, events
+                self.entered, self.exited, self.visible = 0, 1, 0
+
+        class Stand:
+            def __init__(self):
+                self.calls = 0
+                self._seen_bodies = []
+                self._counted_ids = set()
+
+            def process(self, frame, settings, annotate=False):
+                self.calls += 1
+                return Result(frame.copy(), [Crossing()] if self.calls == 10 else [])
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder) / "in.mp4"
+            writer = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"mp4v"), 30, (320, 240))
+            for _ in range(30):
+                writer.write(np.zeros((240, 320, 3), np.uint8))
+            writer.release()
+            out = Path(folder) / "sub" / "preview.mp4"
+            with mock.patch.object(baseline, "DoorCounter", Stand):
+                rows = baseline.run(clip, DoorSettings(counting=True), limit=0, preview=out)
+            self.assertEqual(len(rows), 30)
+            self.assertTrue(out.is_file())
+            check = cv2.VideoCapture(str(out))
+            self.assertEqual(int(check.get(cv2.CAP_PROP_FRAME_COUNT)), 30)
+            ok, first = check.read()
+            self.assertTrue(ok)
+            self.assertGreater(int(first[:34, :250].sum()), 0)  # the clock is drawn, not left black
+            check.release()
 
 
 if __name__ == "__main__":
