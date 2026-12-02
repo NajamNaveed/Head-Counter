@@ -19,3 +19,4 @@ data/*.pid
 !.env.example
 notes.txt
 PLAN.md
+clips/*

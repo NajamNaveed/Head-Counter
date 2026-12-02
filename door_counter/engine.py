@@ -144,9 +144,7 @@ class DoorCounter:
         MODEL_DIR.mkdir(parents=True, exist_ok=True)
         # The doorway fine-tune was trained on bad auto-labels: it boxed empty
         # carpet and missed the person. The base YOLO26s box covers the body.
-        requested = MODEL_DIR / (model_name or "yolo26s.pt")
-        if not requested.is_file():
-            requested = MODEL_DIR / "yolo26s.pt"
+        requested = resolve_model_path(model_name)
         self._model = YOLO(str(requested))
         try:
             self._model.fuse()
@@ -547,6 +545,21 @@ class DoorCounter:
     def _draw_hud(canvas: np.ndarray, entered: int, exited: int) -> None:
         """Counts stay on the page. Nothing is drawn over the camera picture."""
         return
+
+
+def resolve_model_path(model_name: str | None, model_dir: Path | None = None) -> Path:
+    """The weights to load from the models folder.
+
+    A .pt file works, and so does an exported OpenVINO folder such as
+    yolo26s_openvino_model (a folder holding an .xml). Anything else falls back
+    to the base yolo26s.pt, as before. Before, only files were accepted, so an
+    OpenVINO export would have been ignored without a word.
+    """
+    folder = MODEL_DIR if model_dir is None else model_dir
+    requested = folder / (model_name or "yolo26s.pt")
+    if requested.is_file() or (requested.is_dir() and any(requested.glob("*.xml"))):
+        return requested
+    return folder / "yolo26s.pt"
 
 
 def fit_frame(frame: np.ndarray, max_width: int = FIT_WIDTH) -> np.ndarray:
