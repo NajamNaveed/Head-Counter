@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from html import escape
+from urllib.parse import quote
 from multiprocessing import current_process
 import threading
 import time
@@ -102,13 +103,46 @@ def _show_slip(batch_id: str) -> None:
     st.iframe(page, height=720)
 
 
+@st.dialog("Clear the live count?")
+def _confirm_reset() -> None:
+    st.write(
+        "This sets In, Out and Inside back to 0 on this screen and clears the recent "
+        "crossings list. Saved batches and slips are not deleted."
+    )
+    keep, go = st.columns(2)
+    if keep.button("Cancel", width="stretch", key="reset_cancel"):
+        st.rerun()
+    if go.button("Clear count", type="primary", width="stretch", key="reset_go"):
+        _session().reset_counts()
+        st.rerun(scope="app")
+
+
+@st.dialog("Close this batch?")
+def _confirm_close() -> None:
+    current = active_batch()
+    if current is None:
+        st.info("There is no open batch.")
+        return
+    st.write(
+        f"**{current.name}** will be marked closed with {current.entered} in and {current.exited} out. "
+        "You can still print its slip, and you can open it again later."
+    )
+    keep, go = st.columns(2)
+    if keep.button("Cancel", width="stretch", key="close_cancel"):
+        st.rerun()
+    if go.button("Close batch", type="primary", width="stretch", key="close_go"):
+        close_batch(current.id)
+        _session().set_batch(None)
+        st.rerun(scope="app")
+
+
 _CAMERA_HTML = """<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <style>
-html, body { margin: 0; height: 100%; background: #f6f3ee; }
-img { width: 100%; height: 100%; object-fit: contain; display: block; background: #f6f3ee; }
+html, body { margin: 0; height: 100%; background: #0F172A; }
+img { width: 100%; height: 100%; object-fit: contain; display: block; background: #0F172A; }
 </style>
 </head>
 <body>
@@ -206,11 +240,11 @@ button[data-testid="stBaseButton-primary"] {
     height: 64px;
     margin: 0 auto 0.8rem;
     border-radius: 18px;
-    background: linear-gradient(180deg, #FF8A1A, #FF5A00);
     display: flex;
     align-items: center;
     justify-content: center;
     box-shadow: 0 10px 24px rgba(255, 106, 0, 0.28);
+    background: #FF6A00;
 }
 .ds-word {
     display: flex;
@@ -309,7 +343,6 @@ section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMain
     border-radius: 12px;
     flex: 0 0 auto;
     box-shadow: none;
-    background: linear-gradient(180deg, #FF8A1A, #FF5A00);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -322,13 +355,13 @@ section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMain
 }
 .ds-side em {
     display: block;
-    color: #94A3B8;
+    color: #64748B;
     font-style: normal;
     font-size: 12px;
 }
 .ds-section {
     margin: 0.2rem 0 0.45rem;
-    color: #94A3B8;
+    color: #64748B;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.14em;
@@ -339,11 +372,11 @@ section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMain
     justify-content: space-between;
     align-items: flex-end;
     gap: 24px;
-    margin: 0 0 0.9rem;
+    margin: 0 0 0.6rem;
 }
 .dhc-kicker {
     margin: 0 0 0.15rem;
-    color: #94A3B8;
+    color: #64748B;
     font-size: 13px;
 }
 .dhc-head h1 {
@@ -396,7 +429,7 @@ section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMain
 .dhc-card em {
     display: block;
     margin-top: 0.4rem;
-    color: #94A3B8;
+    color: #64748B;
     font-style: normal;
     font-size: 12px;
 }
@@ -430,7 +463,7 @@ section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMain
     margin: 0.2rem 0 0.4rem;
 }
 .dhc-last span {
-    color: #94A3B8;
+    color: #64748B;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.12em;
@@ -447,7 +480,7 @@ section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMain
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    padding: 0.55rem 0;
+    padding: 0.38rem 0;
     border-top: 1px solid #F1F4F8;
     font-variant-numeric: tabular-nums;
 }
@@ -459,14 +492,32 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
     border-radius: 16px;
     border-color: #E7EAF0 !important;
 }
-/* Fit the camera to the window: no scrolling to see the line or the floor. */
-iframe[data-testid="stIFrame"] { height: clamp(380px, calc(100vh - 12.5rem), 820px) !important; }
+/* Fit the camera to the window. The wrapper must follow the iframe, or the picture spills out of its card. */
+iframe[data-testid="stIFrame"],
+div[data-testid="stElementContainer"]:has(> iframe[data-testid="stIFrame"]) {
+    height: clamp(360px, calc(100vh - 10.5rem), 880px) !important;
+}
+iframe[data-testid="stIFrame"] { border-radius: 10px; }
+[data-testid="stSidebar"] [data-testid="stExpander"] { margin-bottom: 0.45rem; }
+[data-testid="stSidebar"] [data-testid="stExpander"] summary { font-weight: 600; }
+.dhc-state { display: flex; align-items: center; gap: 8px; margin: 0 0 0.5rem; font-weight: 600; color: #1B2430; }
+.dhc-dot { width: 10px; height: 10px; border-radius: 99px; background: #94A3B8; }
+.dhc-dot.on { background: #178A4A; box-shadow: 0 0 0 4px rgba(23, 138, 74, 0.16); }
+.dhc-dot.warn { background: #E0A106; }
+.dhc-dot.bad { background: #E11D2E; }
+.dhc-meta { margin: 0.6rem 0 0; color: #64748B; font-size: 12.5px; line-height: 1.5; }
+.dhc-meta b { color: #1B2430; font-weight: 600; }
+.dhc-sub { margin: 0.6rem 0 0.1rem; color: #64748B; font-size: 12px; font-weight: 600; }
 button[data-testid="stBaseButton-primary"] {
     background: linear-gradient(90deg, #FF8A1A 0%, #FF5A00 100%) !important;
     border: none !important;
     color: #FFFFFF !important;
 }
 @media (max-width: 900px) {
+    iframe[data-testid="stIFrame"],
+    div[data-testid="stElementContainer"]:has(> iframe[data-testid="stIFrame"]) {
+        height: clamp(260px, 50vh, 520px) !important;
+    }
     .dhc-head { display: block; }
     .dhc-note { text-align: left; margin-top: 0.4rem; }
     .dhc-board { grid-template-columns: 1fr 1fr; }
@@ -474,16 +525,20 @@ button[data-testid="stBaseButton-primary"] {
 </style>
 """
 
-_MARK = """
-<span class="ds-mark" aria-hidden="true">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
-    <path d="M12 3.5c2.2 2.4 2.2 5.2 0 8.2-2.2-3-2.2-5.8 0-8.2Z" stroke="white" stroke-width="1.6"/>
-    <path d="M8.2 7.2c2.4 1.6 3.2 3.8 2.2 6.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M15.8 7.2c-2.4 1.6-3.2 3.8-2.2 6.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M12 11.2c.2 2.2-.2 4-.8 5.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>
-  </svg>
-</span>
-"""
+_MARK_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none">'
+    '<path d="M12 3.5c2.2 2.4 2.2 5.2 0 8.2-2.2-3-2.2-5.8 0-8.2Z" stroke="white" stroke-width="1.6"/>'
+    '<path d="M8.2 7.2c2.4 1.6 3.2 3.8 2.2 6.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>'
+    '<path d="M15.8 7.2c-2.4 1.6-3.2 3.8-2.2 6.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>'
+    '<path d="M12 11.2c.2 2.2-.2 4-.8 5.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>'
+    "</svg>"
+)
+_MARK = '<span class="ds-mark" aria-hidden="true"></span>'
+_MARK_CSS = (
+    "<style>.ds-mark, .ds-side .ds-mark {"
+    ' background-image: url("data:image/svg+xml,' + quote(_MARK_SVG) + '"), linear-gradient(180deg, #FF8A1A, #FF5A00);'
+    " background-repeat: no-repeat; background-position: center; background-size: 58%, cover; }</style>"
+)
 
 
 def _usable_network(url: str) -> bool:
@@ -539,6 +594,7 @@ def _remember_camera(source: int | str) -> None:
 def _login_screen() -> None:
     st.html(
         _CONSOLE_CSS
+        + _MARK_CSS
         + """
         <div class="ds-login">
             """
@@ -549,27 +605,23 @@ def _login_screen() -> None:
         </div>
         """
     )
-    _left, mid, _right = st.columns([1.15, 0.7, 1.15], vertical_alignment="top")
+    _left, mid, _right = st.columns([1, 0.85, 1], vertical_alignment="top")
     with mid:
         with st.container(border=True):
-            st.subheader("Sign in to dashboard")
-            st.caption("Enter your administrative credentials to continue.")
-            st.session_state.setdefault("login_user", "admin")
-            st.session_state.setdefault("login_pass", "admin")
-            st.session_state.setdefault("login_remember", True)
+            st.markdown("### Sign in")
+            st.caption("Use your console account to continue.")
             with st.form("sign_in", border=False):
-                st.text_input("Username", key="login_user")
-                st.text_input("Password", type="password", key="login_pass")
-                st.checkbox("Remember this session", key="login_remember")
+                st.text_input("Username", key="login_user", autocomplete="username")
+                st.text_input("Password", type="password", key="login_pass", autocomplete="current-password")
                 submitted = st.form_submit_button(
-                    "Sign in to console",
+                    "Sign in",
                     type="primary",
                     width="stretch",
                 )
             if submitted:
                 try:
                     ok = check_login(
-                        str(st.session_state.get("login_user") or ""),
+                        str(st.session_state.get("login_user") or "").strip(),
                         str(st.session_state.get("login_pass") or ""),
                     )
                 except Exception:
@@ -586,7 +638,7 @@ def _run_app() -> None:
         page_title="Digital Head Counter",
         page_icon=":material/sensor_door:",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="auto",
     )
     try:
         ensure_schema()
@@ -771,13 +823,13 @@ def _run_app() -> None:
 
     st.html(
         _APP_CSS
+        + _MARK_CSS
         + """
         <header class="dhc-head">
             <div>
-                <p class="dhc-kicker">Enterprise / Door counter</p>
                 <h1>Digital Head Counter</h1>
             </div>
-            <p class="dhc-note">One head across the line is one person. Green enters. Red leaves.</p>
+            <p class="dhc-note">One head across the line is one person. Green is In, red is Out.</p>
         </header>
         """
     )
@@ -839,20 +891,23 @@ def _run_app() -> None:
                 '<div class="ds-side">'
                 + _MARK
                 + "<div><strong>DigitalSofts</strong><em>Door counter</em></div></div>"
-                '<p class="ds-section">Monitoring</p>'
             )
-            with st.popover("Camera settings", icon=":material/videocam:", width="stretch"):
+            with st.expander("Camera", icon=":material/videocam:", expanded=not st.session_state.get("counting")):
                 # camera_kind is set before this widget so the saved camera
                 # can connect before the menu is opened.
                 kind = st.segmented_control(
                     "Source",
                     options=["Network", "This computer"],
+                    format_func=lambda value: "Local" if value == "This computer" else value,
                     key="camera_kind",
                 )
                 if kind == "Network":
                     st.text_input(
                         "Camera address",
+                        type="password",
+                        autocomplete="off",
                         placeholder="rtsp://user:pass@192.168.1.20:554/cam/realmonitor?channel=2&subtype=0",
+                        help="Hidden because it contains the camera password. Use the eye to check it.",
                         key="camera_url",
                     )
                 else:
@@ -877,12 +932,14 @@ def _run_app() -> None:
                     if st.button("Stop", width="stretch", key="stop_camera"):
                         stop_camera()
                         st.rerun(scope="app")
-                st.divider()
+            with st.expander("Counting line", icon=":material/horizontal_rule:", expanded=True):
                 line_dir = st.segmented_control(
                     "Door line",
                     options=["Across", "Down"],
                     default=_choice(st.session_state.get("line_dir"), "Across"),
                     key="line_dir",
+                    help="Across: a horizontal line, people walk up or down the picture. "
+                    "Down: a vertical line, people walk left or right.",
                 )
                 st.slider(
                     "Position",
@@ -908,10 +965,10 @@ def _run_app() -> None:
                         key="inside_vertical",
                     )
                 st.caption(
-                    "The green arrow points into the room. A head crossing toward the arrow "
-                    "adds 1 to In. Coming back adds 1 to Out."
+                    "A head crossing toward the green IN arrow adds 1 to In. "
+                    "Crossing back adds 1 to Out."
                 )
-                st.divider()
+            with st.expander("Detector", icon=":material/tune:"):
                 st.selectbox(
                     "Model",
                     options=["YOLO26 Small", "YOLO26 Medium", "YOLO26 Nano"]
@@ -927,18 +984,20 @@ def _run_app() -> None:
                     value=0.30,
                     step=0.05,
                     key="confidence",
+                    help="How sure the detector must be before a box counts as a person. "
+                    "Lower finds more people and more false boxes.",
                 )
-            with st.popover("Count records", icon=":material/description:", width="stretch"):
+            with st.expander("Batches and slips", icon=":material/description:"):
                 sheet = active_batch()
+                if sheet is not None:
+                    st.caption(f"Open batch: **{sheet.name}** · `{sheet.id}`")
+                else:
+                    st.caption("No open batch. Start one so In and Out are saved to a slip.")
                 st.text_input(
-                    "Batch name",
+                    "New batch name",
                     placeholder="e.g. Reception evening",
                     key="batch_name_input",
                 )
-                if sheet is not None:
-                    st.caption(f"Active · `{sheet.id}` · {sheet.name}")
-                else:
-                    st.caption("No open sheet. Create one so In and Out are saved.")
                 batch_row = st.container(horizontal=True, gap="small")
                 with batch_row:
                     if st.button("New batch", key="batch_new", width="stretch", type="primary"):
@@ -949,28 +1008,26 @@ def _run_app() -> None:
                         live.reset_counts()
                         st.rerun(scope="app")
                     if st.button("Close batch", key="batch_close", width="stretch"):
-                        current = active_batch()
-                        if current is not None:
-                            close_batch(current.id)
-                            _session().set_batch(None)
-                        st.rerun(scope="app")
+                        _confirm_close()
                 recent = list_batches(12)
                 if recent:
+                    st.html('<p class="dhc-sub">Saved batches</p>')
                     labels = {
-                        item.id: f"{'●' if item.status == 'open' else '○'} {item.name} · {item.id}"
+                        item.id: f"{'●' if item.status == 'open' else '○'} {item.name}"
                         for item in recent
                     }
                     picked = st.selectbox(
-                        "Saved sheets",
+                        "Saved batches",
                         options=list(labels.keys()),
                         format_func=lambda key: labels.get(key, key),
                         key="batch_pick",
+                        label_visibility="collapsed",
                     )
                     slip_row = st.container(horizontal=True, gap="small")
                     with slip_row:
-                        if st.button("Open slip", key="batch_slip", width="stretch", type="primary"):
+                        if st.button("View slip", key="batch_slip", width="stretch"):
                             _show_slip(str(picked))
-                        if st.button("Open batch", key="batch_open", width="stretch"):
+                        if st.button("Reopen", key="batch_open", width="stretch"):
                             opened = open_batch(str(picked))
                             if opened is not None:
                                 live = _session()
@@ -981,9 +1038,9 @@ def _run_app() -> None:
                                     live._stats["exited"] = opened.exited
                                     live._stats["inside"] = max(0, opened.entered - opened.exited)
                             st.rerun(scope="app")
-                if st.button("Reset counts", key="reset_tally", width="stretch"):
-                    reset_tally()
-            if st.button("Sign out", key="sign_out", width="stretch"):
+                if st.button("Clear live count…", key="reset_tally", width="stretch"):
+                    _confirm_reset()
+            if st.button("Sign out", key="sign_out", width="stretch", icon=":material/logout:"):
                 st.session_state.signed_in = False
                 st.rerun(scope="app")
         _session().update_settings(current_settings())
@@ -1004,10 +1061,10 @@ def _run_app() -> None:
             st.html(
                 f"""
                 <div class="dhc-board side">
-                    <article class="dhc-card in"><span>In</span><strong>{shown_in}</strong><em>Entered</em><i class="dhc-ico"></i></article>
-                    <article class="dhc-card out"><span>Out</span><strong>{shown_out}</strong><em>Left</em><i class="dhc-ico"></i></article>
-                    <article class="dhc-card here"><span>Inside</span><strong>{shown_inside}</strong><em>Past the line</em><i class="dhc-ico"></i></article>
-                    <article class="dhc-card seen"><span>At the door</span><strong>{int(snap.visible)}</strong><em>Heads in view</em><i class="dhc-ico"></i></article>
+                    <article class="dhc-card in"><span>In</span><strong>{shown_in}</strong><em>People who entered</em><i class="dhc-ico"></i></article>
+                    <article class="dhc-card out"><span>Out</span><strong>{shown_out}</strong><em>People who left</em><i class="dhc-ico"></i></article>
+                    <article class="dhc-card here"><span>Inside now</span><strong>{shown_inside}</strong><em>In minus Out, never below 0</em><i class="dhc-ico"></i></article>
+                    <article class="dhc-card seen"><span>On camera</span><strong>{int(snap.visible)}</strong><em>Heads seen right now</em><i class="dhc-ico"></i></article>
                 </div>
                 """
             )
@@ -1023,7 +1080,6 @@ def _run_app() -> None:
         def _camera_stage(snap) -> None:
             with st.container(border=True):
                 st.markdown("**Door camera**")
-                st.caption("One head across the line is one person.")
                 if snap.frame_url and snap.status != "idle":
                     st.iframe(
                         _camera_html(snap.frame_url),
@@ -1041,7 +1097,7 @@ def _run_app() -> None:
                     st.warning(snap.status)
                 else:
                     st.info(
-                        "Press Connect. The door camera should appear here in a few seconds.",
+                        "The camera is off. Open Camera in the sidebar and press Connect.",
                         icon=":material/videocam:",
                     )
 
@@ -1061,23 +1117,24 @@ def _run_app() -> None:
             }
             counting = snap.status == "running" or quiet
             with st.container(border=True):
-                st.markdown("**Live activity**")
-                if counting:
-                    st.badge("Live", color="green", icon=":material/sensors:")
-                elif snap.status == "opening camera":
-                    st.badge("Opening", color="orange")
-                elif snap.status == "Reconnecting to the camera.":
-                    st.badge("Reconnecting", color="orange")
-                elif snap.status == "idle":
-                    st.badge("Camera off", color="gray")
-                else:
-                    st.badge("Camera error", color="red")
-                if counting:
-                    pace = f"{snap.fps:.0f} fps" if snap.fps else "Live"
-                    st.caption(pace)
+                head, badge = st.columns([1, 1], vertical_alignment="center")
+                head.markdown("**Live activity**")
+                with badge:
+                    if counting:
+                        st.badge("Live", color="green", icon=":material/sensors:")
+                    elif snap.status == "opening camera":
+                        st.badge("Opening", color="orange")
+                    elif snap.status == "Reconnecting to the camera.":
+                        st.badge("Reconnecting", color="orange")
+                    elif snap.status == "idle":
+                        st.badge("Camera off", color="gray")
+                    else:
+                        st.badge("Camera error", color="red")
                 sheet = active_batch()
                 if sheet is not None:
-                    st.caption(f"{sheet.name} · {sheet.id}")
+                    st.caption(f"Batch: {sheet.name}")
+                else:
+                    st.caption("No open batch. Counts are not being saved to a slip.")
                 shown = list(snap.events)[:8]
                 if not shown and sheet is not None:
                     shown = [
@@ -1098,18 +1155,31 @@ def _run_app() -> None:
                         </div>
                         """
                     )
-                    rows = []
-                    for when, _who, way in shown:
-                        kind = "in" if way == "in" else "out"
-                        label = "In" if kind == "in" else "Out"
-                        rows.append(
-                            f'<li><b class="{kind}">{label}</b><span>{escape(when)}</span></li>'
-                        )
-                    st.html(f'<ul class="dhc-log">{"".join(rows)}</ul>')
+                    earlier = shown[1:6]
+                    if earlier:
+                        rows = []
+                        for when, _who, way in earlier:
+                            kind = "in" if way == "in" else "out"
+                            label = "In" if kind == "in" else "Out"
+                            rows.append(
+                                f'<li><b class="{kind}">{label}</b><span>{escape(when)}</span></li>'
+                            )
+                        st.html('<p class="dhc-sub">Earlier</p>' + f'<ul class="dhc-log">{"".join(rows)}</ul>')
                 elif counting:
                     st.caption("Waiting for a head to cross the line.")
                 else:
-                    st.caption("Connect the door camera to start the count.")
+                    st.caption("Connect the door camera to start counting.")
+                if counting:
+                    chosen = current_settings()
+                    pace = f"{snap.fps:.0f} frames/s" if snap.fps else "starting"
+                    st.html(
+                        '<p class="dhc-meta">'
+                        f"<b>Speed</b> {pace}<br>"
+                        f"<b>Line</b> {chosen.position:.0%} of the picture, inside is {chosen.inside}<br>"
+                        f"<b>Model</b> {escape(str(st.session_state.get('model_label') or 'YOLO26 Small'))}, "
+                        f"confidence {chosen.confidence:.2f}"
+                        "</p>"
+                    )
 
         with record:
             live_metrics()
