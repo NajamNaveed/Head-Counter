@@ -10,11 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import json
 import secrets
-import time
 
 from psycopg.types.json import Json
 
 from door_counter.db import db_cursor
+from door_counter import clock
 
 ROOT = Path(__file__).resolve().parent.parent
 BATCH_DIR = ROOT / "data" / "batches"
@@ -38,14 +38,13 @@ class BatchSheet:
 
 
 def _stamp() -> str:
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return clock.stamp()
 
 
 def _new_id() -> str:
-    day = time.strftime("%Y%m%d")
-    clock = time.strftime("%H%M")
+    moment = clock.now()
     tag = secrets.token_hex(2).upper()
-    return f"DS-B-{day}-{clock}-{tag}"
+    return f"DS-B-{moment:%Y%m%d}-{moment:%H%M}-{tag}"
 
 
 def _path_for(batch_id: str) -> Path:
@@ -235,7 +234,7 @@ def active_batch() -> BatchSheet | None:
 
 
 def create_batch(name: str) -> BatchSheet:
-    cleaned = (name or "").strip() or f"Door shift {time.strftime('%H:%M')}"
+    cleaned = (name or "").strip() or clock.shift_name()
     current = active_batch()
     if current is not None:
         close_batch(current.id)

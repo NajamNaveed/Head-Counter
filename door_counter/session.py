@@ -46,6 +46,7 @@ _EMPTY_JPEG = b64decode(
 
 from door_counter.engine import DoorCounter, DoorSettings, fit_frame
 from door_counter.sources import open_capture, preview_source, public_address
+from door_counter import clock
 
 _LIVE_SESSIONS: list[weakref.ref] = []
 _LIVE_LOCK = threading.Lock()
@@ -561,7 +562,7 @@ class CounterSession:
     def _note_crossings(self, events) -> None:
         if not events:
             return
-        stamp = time.strftime("%H:%M:%S")
+        stamp = clock.clock()
         with self._lock:
             batch_id = self._batch_id
             for event in events:

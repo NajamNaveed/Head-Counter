@@ -10,6 +10,13 @@ from dataclasses import dataclass
 import math
 
 
+# Label swap between two bodies: the labels must be off by this many pixels as given,
+# and fit at most this share of that misfit once crossed over.
+_SWAP_MIN_MISFIT = 60.0
+_SWAP_RATIO = 0.4
+_SWAP_MIN_SPEED = 6.0
+
+
 @dataclass(frozen=True)
 class Line:
     x1: float
@@ -41,6 +48,8 @@ class _Track:
     hy: float | None = None
     head_side: int = 0
     hold_side: int = 0
+    vx: float = 0.0
+    vy: float = 0.0
 
 
 def door_line(
@@ -216,6 +225,9 @@ class PeopleCounter:
         self._last_key: int | None = None
         # (direction, x, y, frames_left, person_key, ttl)
         self._recent: list[tuple[str, float, float, int, int, int]] = []
+        # Person keys handed out after a label swap. Far above any tracker id,
+        # so a key can never be mistaken for somebody's label.
+        self._next_key = 1_000_000
 
     def reset(self) -> None:
         self.tracks.clear()
@@ -265,6 +277,7 @@ class PeopleCounter:
 
         band = min(5.0, max(2.0, self.deadband))
         newcomers: list[tuple[int, float, float, int]] = []
+        self._untangle(people)
 
         for person in people:
             track_id, cx, cy, _kind = _person_points(person)
@@ -279,6 +292,8 @@ class PeopleCounter:
                 continue
 
             track.missing = 0
+            track.vx = 0.5 * track.vx + 0.5 * (cx - track.cx)
+            track.vy = 0.5 * track.vy + 0.5 * (cy - track.cy)
             self._take_pending(track, track_id, side, cx, cy, line, sign, fresh)
             crossed = self._side_flip(track, cx, cy, side, line)
             counted = False
@@ -424,6 +439,8 @@ class PeopleCounter:
                 hy=float(head[1]),
                 head_side=_raw_side(line, float(head[0]), float(head[1])),
                 hold_side=donor.hold_side,
+                vx=donor.vx,
+                vy=donor.vy,
             )
 
         for track_id in [tid for tid in self.tracks if tid not in seen]:
@@ -439,6 +456,66 @@ class PeopleCounter:
                 self._last_dir.pop(key, None)
 
         return fresh
+
+    def _untangle(self, people: list[tuple]) -> None:
+        """Undo a tracker label swap between two people.
+
+        When two people walk in together, one a step behind the other, the
+        tracker can hand each label to the other body for a frame. Read
+        literally, the label that was past the line is now back behind it and
+        the other label has jumped across: an Out for one person and a second
+        In for the other. Each body keeps walking the way it was walking, so
+        if the labels fit the bodies much better crossed over than as given,
+        hand the stored histories across and let each body keep its own.
+        """
+        here: dict[int, tuple[float, float]] = {}
+        for person in people:
+            track_id, cx, cy, _kind = _person_points(person)
+            here[track_id] = (cx, cy)
+        ids = [tid for tid in here if tid in self.tracks and self.tracks[tid].missing == 0]
+        for index, first in enumerate(ids):
+            for second in ids[index + 1 :]:
+                one, two = self.tracks[first], self.tracks[second]
+                fx, fy = here[first]
+                sx, sy = here[second]
+                ox, oy = one.cx + one.vx, one.cy + one.vy
+                tx, ty = two.cx + two.vx, two.cy + two.vy
+                as_given = math.hypot(fx - ox, fy - oy) + math.hypot(sx - tx, sy - ty)
+                crossed = math.hypot(sx - ox, sy - oy) + math.hypot(fx - tx, fy - ty)
+                if as_given < _SWAP_MIN_MISFIT or crossed > _SWAP_RATIO * as_given:
+                    continue
+                # Both bodies must already have been walking. Two people who
+                # have not moved yet cannot tell a swap from a pass.
+                if min(math.hypot(one.vx, one.vy), math.hypot(two.vx, two.vy)) < _SWAP_MIN_SPEED:
+                    continue
+                self.tracks[first], self.tracks[second] = two, one
+                remembered_first = self._last_dir.pop(first, None)
+                remembered_second = self._last_dir.pop(second, None)
+                if remembered_second is not None:
+                    self._last_dir[first] = remembered_second
+                if remembered_first is not None:
+                    self._last_dir[second] = remembered_first
+                # A person is remembered by a key, and until now that key was
+                # also the label. After a swap a label belongs to somebody
+                # else, so give each body a key of its own and carry over
+                # what was remembered about it.
+                moves: dict[int, int] = {}
+                for body, label in ((one, first), (two, second)):
+                    old_key = int(body.person_key or label)
+                    new_key = self._next_key
+                    self._next_key += 1
+                    moves[old_key] = new_key
+                    if old_key in self._last_dir and old_key not in (first, second):
+                        self._last_dir[new_key] = self._last_dir.pop(old_key)
+                    elif body.last_dir:
+                        self._last_dir[new_key] = body.last_dir
+                    body.person_key = new_key
+                self._recent = [
+                    (way, x, y, left, moves.get(key, key), ttl)
+                    for way, x, y, left, key, ttl in self._recent
+                ]
+                if self._last_key in moves:
+                    self._last_key = moves[self._last_key]
 
     def _tick_locks(self) -> None:
         kept: list[tuple[str, float, float, int, int, int]] = []

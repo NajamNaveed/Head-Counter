@@ -17,6 +17,7 @@ import time
 
 import cv2
 import numpy as np
+from door_counter import clock
 
 ROOT = Path(__file__).resolve().parent.parent
 MATURE_DIR = ROOT / "data" / "mature"
@@ -123,7 +124,7 @@ def maybe_save_sample(
         return None
     for folder in (IMAGE_DIR, LABEL_DIR, META_DIR, SPLIT_DIR):
         folder.mkdir(parents=True, exist_ok=True)
-    name = f"door-{time.strftime('%Y%m%d-%H%M%S')}-{int((now * 1000) % 1000):03d}"
+    name = f"door-{clock.now():%Y%m%d-%H%M%S}-{int((now * 1000) % 1000):03d}"
     image_path = IMAGE_DIR / f"{name}.jpg"
     if not cv2.imwrite(str(image_path), frame):
         return None
@@ -140,7 +141,7 @@ def maybe_save_sample(
         json.dumps(
             {
                 "image": image_path.name,
-                "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "at": clock.stamp(),
                 "people": len(rows),
                 "counted": sorted(int(value) for value in counted_ids),
                 "never_counted": sorted(seen_ids - set(counted_ids)),

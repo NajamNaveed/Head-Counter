@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from html import escape
 from pathlib import Path
+import base64
 import os
-import time
 import webbrowser
 
 from door_counter.batches import BatchSheet
+from door_counter import clock
 
 ROOT = Path(__file__).resolve().parent.parent
 SLIP_DIR = ROOT / "data" / "slips"
@@ -39,7 +40,8 @@ def render_slip(batch: BatchSheet) -> str:
         status_class="open" if batch.status == "open" else "closed",
         started=_pretty(batch.created_at),
         closed=escape(closed),
-        generated=_pretty(time.strftime("%Y-%m-%d %H:%M:%S")),
+        generated=_pretty(clock.stamp()),
+        logo=_logo_markup(),
         entered=int(batch.entered),
         exited=int(batch.exited),
         inside=inside,
@@ -108,7 +110,7 @@ def _rows(events: list[dict]) -> str:
         lines.append(
             "<tr>"
             f"<td>{index}</td>"
-            f"<td>{_pretty(str(event.get('at') or ''))}</td>"
+            f"<td>{_pretty(str(event.get('at') or ''), seconds=True)}</td>"
             f"<td class=\"{style}\">{label}</td>"
             f"<td>Person {track}</td>"
             "</tr>"
@@ -116,14 +118,19 @@ def _rows(events: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _pretty(stamp: str | None) -> str:
+def _logo_markup() -> str:
+    """The company logo, embedded so a saved or printed slip needs no other file."""
+    try:
+        data = base64.b64encode((ROOT / "branding" / "digitalsofts-logo.png").read_bytes()).decode("ascii")
+    except OSError:
+        return '<p class="brand">Digital Head Counter</p>'
+    return f'<img class="logo" alt="DigitalSofts (Private Limited)" src="data:image/png;base64,{data}">'
+
+
+def _pretty(stamp: str | None, seconds: bool = False) -> str:
     if not stamp:
         return "—"
-    try:
-        parsed = time.strptime(str(stamp), "%Y-%m-%d %H:%M:%S")
-    except ValueError:
-        return escape(str(stamp))
-    return escape(time.strftime("%d %b %Y, %H:%M", parsed))
+    return escape(clock.date_time_12(stamp, seconds=seconds))
 
 
 _PAGE = """<!DOCTYPE html>
@@ -170,6 +177,7 @@ _PAGE = """<!DOCTYPE html>
     font-size: 28px;
     letter-spacing: -0.03em;
   }}
+  .logo {{ display: block; height: 46px; width: auto; margin: 0 0 12px; }}
   .brand {{
     margin: 0 0 4px;
     color: var(--orange);
@@ -280,7 +288,7 @@ _PAGE = """<!DOCTYPE html>
   <article class="sheet">
     <header>
       <div>
-        <p class="brand">Digital Head Counter</p>
+        {logo}
         <h1>Count slip</h1>
         <div class="badge {status_class}">{status}</div>
       </div>

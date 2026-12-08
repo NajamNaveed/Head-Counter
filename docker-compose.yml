@@ -29,6 +29,9 @@ services:
       # The service name replaces 127.0.0.1 inside the container network.
       DOOR_DATABASE_URL: postgresql://admin:admin@db:5432/door_counter
       DOOR_VIEWER_BIND: 0.0.0.0
+      # A container runs on UTC. This puts every time the console shows and stores on
+      # local time (hours from UTC; 5 is Pakistan). Change it for another site.
+      DOOR_UTC_OFFSET: "${DOOR_UTC_OFFSET:-5}"
       # Set to 1 to harvest the frames this build skips into ./data/mature.
       DOOR_CAPTURE: "0"
       DOOR_CAPTURE_LIMIT: "1500"

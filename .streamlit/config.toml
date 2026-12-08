@@ -4,42 +4,43 @@ gatherUsageStats = false
 [client]
 toolbarMode = "minimal"
 
+# DigitalSofts colours: orange from the logo, charcoal for text. System fonts only,
+# so the console never needs the internet to draw itself.
 [theme]
 base = "light"
-primaryColor = "#FF6A00"
-backgroundColor = "#F5F6F8"
+primaryColor = "#D9730D"
+backgroundColor = "#F3F4F6"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#1B2430"
-linkColor = "#E85D04"
-borderColor = "#E7EAF0"
-codeBackgroundColor = "#F3F0EB"
-codeTextColor = "#1A1A1A"
+textColor = "#423F40"
+linkColor = "#D9730D"
+borderColor = "#DCDFE3"
+codeBackgroundColor = "#F3F4F6"
+codeTextColor = "#423F40"
 showWidgetBorder = true
 showSidebarBorder = true
-baseRadius = "16px"
-buttonRadius = "12px"
+baseRadius = "4px"
+buttonRadius = "3px"
 paddingTop = "1.25rem"
 paddingBottom = "1.25rem"
-font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-headingFont = "Poppins:https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&display=swap"
-codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+font = "sans-serif"
+codeFont = "monospace"
 codeFontSize = "0.85rem"
 baseFontSize = 15
 baseFontWeight = 400
-headingFontSizes = ["36px", "28px", "22px", "18px", "16px", "14px"]
-headingFontWeights = [700, 600, 600, 600, 500, 500]
+headingFontSizes = ["28px", "24px", "20px", "17px", "15px", "14px"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
 linkUnderline = false
-chartCategoricalColors = ["#F79633", "#1A1A1A", "#8A8175", "#C56A12"]
-orangeColor = "#FF6A00"
-greenColor = "#2F7D4A"
-blueColor = "#1A1A1A"
+chartCategoricalColors = ["#F79633", "#423F40", "#1E7B45", "#BE3A2C"]
+orangeColor = "#F79633"
+greenColor = "#1E7B45"
+blueColor = "#423F40"
 yellowColor = "#E0A106"
-redColor = "#C44536"
-grayColor = "#5C5C5C"
-dataframeBorderColor = "#E6DFD6"
+redColor = "#BE3A2C"
+grayColor = "#6B6869"
+dataframeBorderColor = "#DCDFE3"
 dataframeHeaderBackgroundColor = "#FFFFFF"
 
 [theme.sidebar]
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F7F8FA"
-borderColor = "#E7EAF0"
+secondaryBackgroundColor = "#F3F4F6"
+borderColor = "#DCDFE3"

@@ -28,7 +28,7 @@ class SlipTests(unittest.TestCase):
         self.assertIn("Person 44", html)
         self.assertIn("afternoon &lt;shift&gt;", html)
         self.assertNotIn("afternoon <shift>", html)
-        self.assertIn("04 Nov 2026, 11:13", html)
+        self.assertIn("4 Nov 2026, 11:13:14 AM", html)  # 12 hour, with seconds in the register
 
     def test_short_register_says_totals_are_the_full_sheet(self) -> None:
         batch = BatchSheet(
@@ -45,3 +45,13 @@ class SlipTests(unittest.TestCase):
         self.assertIn("full sheet", html)
         self.assertIn(">4<", html)
         self.assertIn("Closed", html)
+
+
+class LogoTests(unittest.TestCase):
+    def test_slip_carries_the_company_logo(self) -> None:
+        from door_counter.batches import BatchSheet
+        from door_counter.slip import render_slip
+
+        sheet = BatchSheet("DS-B-1", "Test", "open", 1, 0, "2026-12-01 09:05:00", None, [])
+        self.assertIn("data:image/png;base64,", render_slip(sheet))
+

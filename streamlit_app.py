@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from html import escape
-from urllib.parse import quote
+import base64
+from functools import lru_cache
+from pathlib import Path
 from multiprocessing import current_process
 import threading
 import time
 
 import streamlit as st
 
+from door_counter import clock
 from door_counter.batches import (
     active_batch,
     close_batch,
@@ -210,335 +213,152 @@ def _session() -> CounterSession:
     return fresh
 
 
-_CONSOLE_CSS = """
-<style>
-.stApp {
-    background:
-        radial-gradient(900px 420px at 50% -8%, rgba(255, 122, 26, 0.18), transparent 60%),
-        #F6F7FB;
-}
-[data-testid="stHeader"],
-[data-testid="stToolbar"],
-[data-testid="stMainMenu"],
-[data-testid="stAppDeployButton"],
-[data-testid="stSidebar"],
-[data-testid="stSidebarCollapsedControl"] {
-    display: none !important;
-    height: 0 !important;
-}
-button[data-testid="stBaseButton-primary"] {
-    background: linear-gradient(90deg, #FF8A1A 0%, #FF5A00 100%) !important;
-    border: none !important;
-    color: #FFFFFF !important;
-}
-.ds-login {
-    text-align: center;
-    margin: 0.4rem 0 1rem;
-}
-.ds-mark {
-    width: 64px;
-    height: 64px;
-    margin: 0 auto 0.8rem;
-    border-radius: 18px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 10px 24px rgba(255, 106, 0, 0.28);
-    background: #FF6A00;
-}
-.ds-word {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 10px;
-    margin: 0;
-    color: #1B2430;
-    font-size: 34px;
-    line-height: 1;
-    letter-spacing: -0.04em;
-}
-.ds-pill {
-    display: inline-block;
-    padding: 0.15rem 0.45rem;
-    border-radius: 999px;
-    background: #FFF1E6;
-    color: #E85D04;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-}
-.ds-sub {
-    margin: 0.45rem 0 0;
-    color: #64748B;
-    font-size: 14px;
-}
-</style>
-"""
+_LOGO_FILE = Path(__file__).resolve().parent / "branding" / "digitalsofts-logo.png"
 
-_APP_CSS = """
+
+@lru_cache(maxsize=1)
+def _logo_data() -> str:
+    try:
+        return base64.b64encode(_LOGO_FILE.read_bytes()).decode("ascii")
+    except OSError:
+        return ""
+
+
+def _logo_html(width: int) -> str:
+    data = _logo_data()
+    if not data:
+        return '<p class="ds-wordmark">DigitalSofts</p>'
+    return f'<img class="ds-logo" alt="DigitalSofts (Private Limited)" width="{width}" src="data:image/png;base64,{data}">'
+
+
+_THEME_CSS = """
 <style>
-.stApp {
-    background:
-        radial-gradient(1000px 420px at 100% -10%, rgba(255, 122, 26, 0.14), transparent 55%),
-        #F5F6F8;
+:root {
+    --ink: #423F40;
+    --ink-soft: #6B6869;
+    --line: #DCDFE3;
+    --page: #F3F4F6;
+    --orange: #F79633;
+    --orange-deep: #D9730D;
+    --orange-dark: #B85F08;
+    --in: #1E7B45;
+    --out: #BE3A2C;
 }
-[data-testid="stMainMenu"],
-[data-testid="stAppDeployButton"] {
-    display: none !important;
-    height: 0 !important;
+html, body, .stApp, [data-testid="stSidebar"], button, input, textarea, select {
+    font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
 }
-/* Streamlit renders the collapsed-sidebar "expand" arrow inside stHeader, so
-   the header is flattened rather than hidden: display:none on it leaves no way
-   back once the sidebar is collapsed. */
-[data-testid="stHeader"] {
-    background: transparent !important;
-    box-shadow: none !important;
-    height: 0 !important;
-    min-height: 0 !important;
-    padding: 0 !important;
-    overflow: visible !important;
-}
-[data-testid="stToolbar"] {
-    height: auto !important;
-    overflow: visible !important;
-}
-[data-testid="stExpandSidebarButton"] {
-    position: fixed;
-    top: 12px;
-    left: 12px;
-    z-index: 1000;
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    padding: 0;
-    border: 1px solid #E7EAF0;
-    border-radius: 10px;
-    background: #FFFFFF;
-    box-shadow: 0 2px 10px rgba(27, 36, 48, 0.12);
-    color: #1B2430;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-[data-testid="stExpandSidebarButton"]:hover {
-    border-color: #FF6A00;
-    color: #FF6A00;
-}
-/* The pinned arrow sits where the page heading starts, so give it a lane. */
-section[data-testid="stSidebar"][data-collapsed="true"] ~ * [data-testid="stMainBlockContainer"] {
-    padding-top: 3.4rem;
-}
-.block-container { padding-top: 1.1rem; padding-bottom: 1.6rem; max-width: 1560px; }
-[data-testid="stSidebar"] { background: #FFFFFF; border-right: 1px solid #E7EAF0; }
-.ds-side {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 0 0 1.1rem;
-}
-.ds-side .ds-mark {
-    width: 42px;
-    height: 42px;
-    margin: 0;
-    border-radius: 12px;
-    flex: 0 0 auto;
-    box-shadow: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.ds-side strong {
-    display: block;
-    color: #1B2430;
-    font-size: 16px;
-    letter-spacing: -0.03em;
-}
-.ds-side em {
-    display: block;
-    color: #64748B;
-    font-style: normal;
-    font-size: 12px;
-}
-.ds-section {
-    margin: 0.2rem 0 0.45rem;
-    color: #64748B;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-}
-.dhc-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 24px;
-    margin: 0 0 0.6rem;
-}
-.dhc-kicker {
-    margin: 0 0 0.15rem;
-    color: #64748B;
-    font-size: 13px;
-}
-.dhc-head h1 {
-    margin: 0;
-    color: #1B2430;
-    font-size: 28px;
-    line-height: 1.1;
-    letter-spacing: -0.03em;
-}
-.dhc-note {
-    margin: 0;
-    max-width: 280px;
-    color: #64748B;
-    font-size: 14px;
-    line-height: 1.45;
-    text-align: right;
-}
-.dhc-board {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 12px;
-    margin: 0 0 0.9rem;
-}
-.dhc-board.side { grid-template-columns: 1fr 1fr; }
-.dhc-board.side .dhc-card { min-height: 104px; }
-.dhc-card {
-    position: relative;
-    background: #FFFFFF;
-    border: 1px solid #E7EAF0;
-    border-radius: 16px;
-    padding: 0.95rem 1rem 0.85rem;
-    min-height: 118px;
-    box-shadow: 0 8px 24px rgba(20, 24, 40, 0.04);
-}
-.dhc-card span {
-    display: block;
-    color: #64748B;
-    font-size: 13px;
-    font-weight: 600;
-}
-.dhc-card strong {
-    display: block;
-    margin-top: 0.35rem;
-    color: #1B2430;
-    font-size: 34px;
-    line-height: 1;
-    letter-spacing: -0.04em;
-    font-variant-numeric: tabular-nums;
-}
-.dhc-card em {
-    display: block;
-    margin-top: 0.4rem;
-    color: #64748B;
-    font-style: normal;
-    font-size: 12px;
-}
-.dhc-ico {
-    position: absolute;
-    top: 14px;
-    right: 14px;
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.dhc-card.in .dhc-ico { background: #E9F8EF; color: #178A4A; }
-.dhc-card.out .dhc-ico { background: #FDECEC; color: #E11D2E; }
-.dhc-card.here .dhc-ico { background: #FFF1E6; color: #FF6A00; }
-.dhc-card.seen .dhc-ico { background: #F1F5F9; color: #475569; }
-.dhc-ico::after {
+.stApp { background: var(--page); color: var(--ink); }
+.stApp::before {
     content: "";
-    width: 8px;
-    height: 8px;
-    border-radius: 99px;
-    background: currentColor;
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 4px;
+    background: var(--orange);
+    z-index: 1000001;
 }
-.dhc-last {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    margin: 0.2rem 0 0.4rem;
+[data-testid="stHeader"] { background: transparent; }
+.block-container { padding-top: 1.6rem; padding-bottom: 2rem; max-width: 1560px; }
+[data-testid="stSidebar"] { background: #FFFFFF; border-right: 1px solid var(--line); }
+[data-testid="stSidebar"] .block-container, [data-testid="stSidebarContent"] { padding-top: 0; }
+[data-testid="stSidebarHeader"] { height: 2.4rem; min-height: 0; padding-top: 0.4rem; padding-bottom: 0; }
+
+.ds-logo { display: block; height: auto; max-width: 100%; }
+.ds-wordmark { margin: 0; font-size: 22px; font-weight: 700; color: var(--ink); }
+.ds-rule { height: 1px; background: var(--line); margin: 0.9rem 0 1rem; border: 0; }
+
+.dhc-title h1 { margin: 0; font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: 0; }
+.dhc-title p { margin: 4px 0 14px; color: var(--ink-soft); font-size: 14px; }
+
+.st-key-login_card, .st-key-camera_card, .st-key-live_card {
+    background: #FFFFFF !important;
+    border-color: var(--line) !important;
+    border-radius: 4px !important;
+    box-shadow: none !important;
 }
-.dhc-last span {
-    color: #64748B;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.12em;
+
+.dhc-board { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 12px; }
+.dhc-count {
+    background: #FFFFFF;
+    border: 1px solid var(--line);
+    border-left: 4px solid #9A9798;
+    border-radius: 3px;
+    padding: 11px 14px 10px;
+}
+.dhc-count.in { border-left-color: var(--in); }
+.dhc-count.out { border-left-color: var(--out); }
+.dhc-count.here { border-left-color: var(--orange); }
+.dhc-count span { display: block; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
+.dhc-count strong { display: block; margin: 2px 0 1px; font-size: 34px; line-height: 1.1; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.dhc-count.in strong { color: var(--in); }
+.dhc-count.out strong { color: var(--out); }
+.dhc-count em { font-style: normal; font-size: 12.5px; color: var(--ink-soft); }
+
+.dhc-statusrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 4px; }
+.dhc-state { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink); }
+.dhc-dot { width: 10px; height: 10px; border-radius: 50%; background: #9A9798; display: inline-block; }
+.dhc-dot.on { background: var(--in); }
+.dhc-dot.warn { background: #E0A106; }
+.dhc-dot.bad { background: var(--out); }
+.dhc-now { color: var(--ink-soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+.dhc-now b { color: var(--ink); font-weight: 600; }
+.dhc-sub { margin: 0.8rem 0 0.25rem; color: var(--ink-soft); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.dhc-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dhc-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 4px 0; border-bottom: 1px solid var(--line); }
+.dhc-table td { padding: 6px 0; border-bottom: 1px solid #EEF0F2; color: var(--ink); }
+.dhc-table td.in { color: var(--in); font-weight: 600; }
+.dhc-table td.out { color: var(--out); font-weight: 600; }
+.dhc-table th:last-child, .dhc-table td:last-child { text-align: right; }
+.dhc-meta { margin: 0.8rem 0 0; color: var(--ink-soft); font-size: 12.5px; line-height: 1.6; }
+.dhc-meta b { color: var(--ink); font-weight: 600; }
+
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"] {
+    background: var(--orange-deep);
+    border: 1px solid var(--orange-deep);
+    color: #FFFFFF;
+    border-radius: 3px;
+    box-shadow: none;
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
 }
-.dhc-last strong { font-size: 22px; letter-spacing: -0.03em; }
-.dhc-last em {
-    color: #64748B;
-    font-style: normal;
-    font-variant-numeric: tabular-nums;
+[data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover {
+    background: var(--orange-dark);
+    border-color: var(--orange-dark);
+    color: #FFFFFF;
 }
-.dhc-log { list-style: none; margin: 0.2rem 0 0; padding: 0; }
-.dhc-log li {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 0.38rem 0;
-    border-top: 1px solid #F1F4F8;
-    font-variant-numeric: tabular-nums;
-}
-.dhc-log b { font-weight: 650; }
-.dhc-log .in { color: #178A4A; }
-.dhc-log .out { color: #E11D2E; }
-div[data-testid="stVerticalBlockBorderWrapper"] {
+[data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"] {
     background: #FFFFFF;
-    border-radius: 16px;
-    border-color: #E7EAF0 !important;
+    border: 1px solid #B9BEC5;
+    color: var(--ink);
+    border-radius: 3px;
+    box-shadow: none;
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 0.03em;
 }
-/* Fit the camera to the window. The wrapper must follow the iframe, or the picture spills out of its card. */
+[data-testid="stBaseButton-secondary"]:hover { border-color: var(--orange-deep); color: var(--orange-dark); }
+[data-testid="stSidebar"] [data-testid="stExpander"] { margin-bottom: 0.45rem; }
+[data-testid="stSidebar"] [data-testid="stExpander"] summary { font-weight: 600; font-size: 14px; }
+
+/* The wrapper must follow the iframe, or the picture spills out of its card. */
 iframe[data-testid="stIFrame"],
 div[data-testid="stElementContainer"]:has(> iframe[data-testid="stIFrame"]) {
-    height: clamp(360px, calc(100vh - 10.5rem), 880px) !important;
+    height: clamp(340px, calc(100vh - 12.5rem), 880px) !important;
 }
-iframe[data-testid="stIFrame"] { border-radius: 10px; }
-[data-testid="stSidebar"] [data-testid="stExpander"] { margin-bottom: 0.45rem; }
-[data-testid="stSidebar"] [data-testid="stExpander"] summary { font-weight: 600; }
-.dhc-state { display: flex; align-items: center; gap: 8px; margin: 0 0 0.5rem; font-weight: 600; color: #1B2430; }
-.dhc-dot { width: 10px; height: 10px; border-radius: 99px; background: #94A3B8; }
-.dhc-dot.on { background: #178A4A; box-shadow: 0 0 0 4px rgba(23, 138, 74, 0.16); }
-.dhc-dot.warn { background: #E0A106; }
-.dhc-dot.bad { background: #E11D2E; }
-.dhc-meta { margin: 0.6rem 0 0; color: #64748B; font-size: 12.5px; line-height: 1.5; }
-.dhc-meta b { color: #1B2430; font-weight: 600; }
-.dhc-sub { margin: 0.6rem 0 0.1rem; color: #64748B; font-size: 12px; font-weight: 600; }
-button[data-testid="stBaseButton-primary"] {
-    background: linear-gradient(90deg, #FF8A1A 0%, #FF5A00 100%) !important;
-    border: none !important;
-    color: #FFFFFF !important;
-}
+iframe[data-testid="stIFrame"] { border-radius: 3px; }
+
 @media (max-width: 900px) {
     iframe[data-testid="stIFrame"],
     div[data-testid="stElementContainer"]:has(> iframe[data-testid="stIFrame"]) {
         height: clamp(260px, 50vh, 520px) !important;
     }
-    .dhc-head { display: block; }
-    .dhc-note { text-align: left; margin-top: 0.4rem; }
-    .dhc-board { grid-template-columns: 1fr 1fr; }
+    .dhc-count strong { font-size: 28px; }
 }
 </style>
 """
-
-_MARK_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none">'
-    '<path d="M12 3.5c2.2 2.4 2.2 5.2 0 8.2-2.2-3-2.2-5.8 0-8.2Z" stroke="white" stroke-width="1.6"/>'
-    '<path d="M8.2 7.2c2.4 1.6 3.2 3.8 2.2 6.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>'
-    '<path d="M15.8 7.2c-2.4 1.6-3.2 3.8-2.2 6.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>'
-    '<path d="M12 11.2c.2 2.2-.2 4-.8 5.6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>'
-    "</svg>"
-)
-_MARK = '<span class="ds-mark" aria-hidden="true"></span>'
-_MARK_CSS = (
-    "<style>.ds-mark, .ds-side .ds-mark {"
-    ' background-image: url("data:image/svg+xml,' + quote(_MARK_SVG) + '"), linear-gradient(180deg, #FF8A1A, #FF5A00);'
-    " background-repeat: no-repeat; background-position: center; background-size: 58%, cover; }</style>"
-)
+_CONSOLE_CSS = _THEME_CSS
+_APP_CSS = _THEME_CSS
 
 
 def _usable_network(url: str) -> bool:
@@ -592,24 +412,12 @@ def _remember_camera(source: int | str) -> None:
 
 
 def _login_screen() -> None:
-    st.html(
-        _CONSOLE_CSS
-        + _MARK_CSS
-        + """
-        <div class="ds-login">
-            """
-        + _MARK
-        + """
-            <h1 class="ds-word">DigitalSofts <span class="ds-pill">ENTERPRISE</span></h1>
-            <p class="ds-sub">Doorway people counter</p>
-        </div>
-        """
-    )
-    _left, mid, _right = st.columns([1, 0.85, 1], vertical_alignment="top")
+    st.html(_THEME_CSS + '<div style="height:7vh"></div>')
+    _left, mid, _right = st.columns([1, 0.8, 1], vertical_alignment="top")
     with mid:
-        with st.container(border=True):
-            st.markdown("### Sign in")
-            st.caption("Use your console account to continue.")
+        with st.container(border=True, key="login_card"):
+            st.html(_logo_html(210) + '<hr class="ds-rule">')
+            st.html('<div class="dhc-title"><h1>Door counter</h1><p>Sign in to continue.</p></div>')
             with st.form("sign_in", border=False):
                 st.text_input("Username", key="login_user", autocomplete="username")
                 st.text_input("Password", type="password", key="login_pass", autocomplete="current-password")
@@ -771,7 +579,7 @@ def _run_app() -> None:
         if sheet is None:
             sheet = create_batch(
                 str(st.session_state.get("batch_name_input") or "").strip()
-                or f"Door shift {time.strftime('%H:%M')}"
+                or clock.shift_name()
             )
         live.set_batch(sheet.id)
         with live._lock:
@@ -823,14 +631,11 @@ def _run_app() -> None:
 
     st.html(
         _APP_CSS
-        + _MARK_CSS
         + """
-        <header class="dhc-head">
-            <div>
-                <h1>Digital Head Counter</h1>
-            </div>
-            <p class="dhc-note">One head across the line is one person. Green is In, red is Out.</p>
-        </header>
+        <div class="dhc-title">
+            <h1>Door counter</h1>
+            <p>Counts every person who crosses the line at the door. Green is In, red is Out.</p>
+        </div>
         """
     )
 
@@ -887,11 +692,7 @@ def _run_app() -> None:
         if isinstance(pending_url, str) and pending_url.strip():
             st.session_state.camera_url = pending_url.strip()
         with st.sidebar:
-            st.html(
-                '<div class="ds-side">'
-                + _MARK
-                + "<div><strong>DigitalSofts</strong><em>Door counter</em></div></div>"
-            )
+            st.html(_logo_html(190) + '<hr class="ds-rule">')
             with st.expander("Camera", icon=":material/videocam:", expanded=not st.session_state.get("counting")):
                 # camera_kind is set before this widget so the saved camera
                 # can connect before the menu is opened.
@@ -1060,11 +861,11 @@ def _run_app() -> None:
             shown_inside = max(0, shown_in - shown_out)
             st.html(
                 f"""
-                <div class="dhc-board side">
-                    <article class="dhc-card in"><span>In</span><strong>{shown_in}</strong><em>People who entered</em><i class="dhc-ico"></i></article>
-                    <article class="dhc-card out"><span>Out</span><strong>{shown_out}</strong><em>People who left</em><i class="dhc-ico"></i></article>
-                    <article class="dhc-card here"><span>Inside now</span><strong>{shown_inside}</strong><em>In minus Out, never below 0</em><i class="dhc-ico"></i></article>
-                    <article class="dhc-card seen"><span>On camera</span><strong>{int(snap.visible)}</strong><em>Heads seen right now</em><i class="dhc-ico"></i></article>
+                <div class="dhc-board">
+                    <div class="dhc-count in"><span>In</span><strong>{shown_in}</strong><em>People who entered</em></div>
+                    <div class="dhc-count out"><span>Out</span><strong>{shown_out}</strong><em>People who left</em></div>
+                    <div class="dhc-count here"><span>Inside now</span><strong>{shown_inside}</strong><em>In minus Out, never below 0</em></div>
+                    <div class="dhc-count"><span>On camera</span><strong>{int(snap.visible)}</strong><em>Heads seen right now</em></div>
                 </div>
                 """
             )
@@ -1078,7 +879,7 @@ def _run_app() -> None:
             _camera_stage(snap)
 
         def _camera_stage(snap) -> None:
-            with st.container(border=True):
+            with st.container(border=True, key="camera_card"):
                 st.markdown("**Door camera**")
                 if snap.frame_url and snap.status != "idle":
                     st.iframe(
@@ -1116,20 +917,23 @@ def _run_app() -> None:
                 "Reconnecting to the camera.",
             }
             counting = snap.status == "running" or quiet
-            with st.container(border=True):
-                head, badge = st.columns([1, 1], vertical_alignment="center")
-                head.markdown("**Live activity**")
-                with badge:
-                    if counting:
-                        st.badge("Live", color="green", icon=":material/sensors:")
-                    elif snap.status == "opening camera":
-                        st.badge("Opening", color="orange")
-                    elif snap.status == "Reconnecting to the camera.":
-                        st.badge("Reconnecting", color="orange")
-                    elif snap.status == "idle":
-                        st.badge("Camera off", color="gray")
-                    else:
-                        st.badge("Camera error", color="red")
+            if counting:
+                state_dot, state_text = "on", "Live"
+            elif snap.status == "opening camera":
+                state_dot, state_text = "warn", "Opening the camera"
+            elif snap.status == "Reconnecting to the camera.":
+                state_dot, state_text = "warn", "Reconnecting"
+            elif snap.status == "idle":
+                state_dot, state_text = "", "Camera off"
+            else:
+                state_dot, state_text = "bad", "Camera error"
+            with st.container(border=True, key="live_card"):
+                st.html(
+                    '<div class="dhc-statusrow">'
+                    f'<span class="dhc-state"><i class="dhc-dot {state_dot}"></i>{state_text}</span>'
+                    f'<span class="dhc-now">Local time <b>{clock.clock_12(clock.clock())}</b></span>'
+                    "</div>"
+                )
                 sheet = active_batch()
                 if sheet is not None:
                     st.caption(f"Batch: {sheet.name}")
@@ -1143,35 +947,25 @@ def _run_app() -> None:
                         if item.get("direction") in {"in", "out"}
                     ][:8]
                 if shown:
-                    stamp, _person, direction = shown[0]
-                    color = "#178A4A" if direction == "in" else "#E11D2E"
-                    word = "In" if direction == "in" else "Out"
+                    rows = []
+                    for when, _who, way in shown:
+                        kind = "in" if way == "in" else "out"
+                        rows.append(
+                            f'<tr><td>{escape(clock.clock_12(when))}</td>'
+                            f'<td class="{kind}">{"In" if kind == "in" else "Out"}</td></tr>'
+                        )
                     st.html(
-                        f"""
-                        <div class="dhc-last">
-                            <span>Last crossing</span>
-                            <strong style="color:{color}">{word}</strong>
-                            <em>{escape(stamp)}</em>
-                        </div>
-                        """
+                        '<p class="dhc-sub">Recent crossings</p>'
+                        '<table class="dhc-table"><thead><tr><th>Time</th><th>Direction</th></tr></thead>'
+                        f'<tbody>{"".join(rows)}</tbody></table>'
                     )
-                    earlier = shown[1:6]
-                    if earlier:
-                        rows = []
-                        for when, _who, way in earlier:
-                            kind = "in" if way == "in" else "out"
-                            label = "In" if kind == "in" else "Out"
-                            rows.append(
-                                f'<li><b class="{kind}">{label}</b><span>{escape(when)}</span></li>'
-                            )
-                        st.html('<p class="dhc-sub">Earlier</p>' + f'<ul class="dhc-log">{"".join(rows)}</ul>')
                 elif counting:
                     st.caption("Waiting for a head to cross the line.")
                 else:
                     st.caption("Connect the door camera to start counting.")
                 if counting:
                     chosen = current_settings()
-                    pace = f"{snap.fps:.0f} frames/s" if snap.fps else "starting"
+                    pace = f"{snap.fps:.0f} frames per second" if snap.fps else "starting"
                     st.html(
                         '<p class="dhc-meta">'
                         f"<b>Speed</b> {pace}<br>"
