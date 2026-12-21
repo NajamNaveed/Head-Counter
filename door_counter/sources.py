@@ -76,7 +76,7 @@ def open_capture(source: int | str):
     import cv2
 
     if isinstance(source, int):
-        capture = cv2.VideoCapture(source, cv2.CAP_DSHOW)
+        capture = cv2.VideoCapture(source, _local_backend())
         if capture.isOpened():
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         return capture
@@ -107,13 +107,22 @@ def open_capture(source: int | str):
     return capture
 
 
+def _local_backend() -> int:
+    """DirectShow exists only on Windows."""
+    import os
+
+    import cv2
+
+    return cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
+
+
 def list_cameras(limit: int = 5) -> list[int]:
     """Return indexes of cameras this computer can open."""
     import cv2
 
     found: list[int] = []
     for index in range(limit):
-        capture = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+        capture = cv2.VideoCapture(index, _local_backend())
         opened = capture.isOpened()
         capture.release()
         if opened:

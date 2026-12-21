@@ -5,8 +5,6 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 import base64
-import os
-import webbrowser
 
 from door_counter.batches import BatchSheet
 from door_counter import clock
@@ -18,7 +16,10 @@ SLIP_DIR = ROOT / "data" / "slips"
 def render_slip(batch: BatchSheet) -> str:
     """Return a self-contained HTML slip for this sheet."""
     people = _people(batch.events)
-    rows = _rows(batch.events)
+    numbers: dict[int, int] = {}
+    for event in batch.events:
+        numbers.setdefault(int(event.get("track_id") or 0), len(numbers) + 1)
+    rows = _rows(batch.events, numbers)
     inside = max(0, int(batch.entered) - int(batch.exited))
     stored = len(batch.events)
     movements = int(batch.entered) + int(batch.exited)
@@ -60,15 +61,6 @@ def write_slip(batch: BatchSheet) -> Path:
     return path
 
 
-def open_slip(path: Path) -> None:
-    """Open the slip in the default browser."""
-    target = Path(path).resolve()
-    if os.name == "nt":
-        os.startfile(target)  # type: ignore[attr-defined]
-        return
-    webbrowser.open(target.as_uri())
-
-
 def _people(events: list[dict]) -> str:
     grouped: dict[int, dict[str, int | str]] = {}
     order: list[int] = []
@@ -90,7 +82,7 @@ def _people(events: list[dict]) -> str:
         lines.append(
             "<tr>"
             f"<td>{index}</td>"
-            f"<td>Person {track}</td>"
+            f"<td>Person {index}</td>"
             f"<td class=\"in\">{int(item['in'])}</td>"
             f"<td class=\"out\">{int(item['out'])}</td>"
             "</tr>"
@@ -98,7 +90,7 @@ def _people(events: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _rows(events: list[dict]) -> str:
+def _rows(events: list[dict], numbers: dict[int, int]) -> str:
     if not events:
         return '<tr><td colspan="4" class="empty">No crossings stored.</td></tr>'
     lines: list[str] = []
@@ -112,7 +104,7 @@ def _rows(events: list[dict]) -> str:
             f"<td>{index}</td>"
             f"<td>{_pretty(str(event.get('at') or ''), seconds=True)}</td>"
             f"<td class=\"{style}\">{label}</td>"
-            f"<td>Person {track}</td>"
+            f"<td>Person {numbers[track]}</td>"
             "</tr>"
         )
     return "\n".join(lines)

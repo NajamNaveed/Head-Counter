@@ -187,3 +187,19 @@ def load_active_camera() -> tuple[str, str] | None:
     if not address:
         return None
     return str(row["kind"] or "network"), address
+
+
+def set_camera_stopped(stopped: bool) -> None:
+    """Remember Stop, so a refresh or a second tab does not switch the camera on."""
+    with db_cursor() as conn:
+        conn.execute(
+            "INSERT INTO app_state (key, value) VALUES ('camera_stopped', %s) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            ("1" if stopped else "0",),
+        )
+
+
+def camera_stopped() -> bool:
+    with db_cursor() as conn:
+        row = conn.execute("SELECT value FROM app_state WHERE key = 'camera_stopped'").fetchone()
+    return row is not None and row["value"] == "1"

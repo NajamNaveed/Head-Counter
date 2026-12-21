@@ -257,6 +257,17 @@ def running_session() -> "CounterSession | None":
     return None
 
 
+def stop_all_sessions() -> None:
+    """Stop every camera in this process, right now."""
+    global _HELD_JPEG
+    with _LIVE_LOCK:
+        found = [item() for item in _LIVE_SESSIONS]
+    for session in found:
+        if session is not None:
+            session.stop()
+    _HELD_JPEG = None
+
+
 def _register_session(session: "CounterSession") -> None:
     with _LIVE_LOCK:
         _LIVE_SESSIONS[:] = [item for item in _LIVE_SESSIONS if item() is not None]
@@ -624,15 +635,18 @@ class CounterSession:
             self._jpeg = None
 
     def start(self, source: int | str) -> None:
+        global _HELD_JPEG
         """Open this camera. Safe to call again — replaces the previous stream."""
         _stop_other_sessions(self)
+        # A new address must never show the previous camera's last picture.
+        _HELD_JPEG = None
         self._retire_reader()
         opened = preview_source(source)
         self._frames.shutdown()
         self._frames = _FrameServer()
         self._frames.ensure()
         with self._lock:
-            kept = self._jpeg or _HELD_JPEG
+            kept = None
             self._counter.reset()
             self._reset_requested = False
             self._boxes = []
@@ -667,19 +681,6 @@ class CounterSession:
         )
         self._thread.start()
         # Detector starts after the first picture so Connect is not fighting YOLO.
-
-    def wait_until_open(self, timeout: float = 12.0) -> str:
-        """Block briefly until the camera is live or failed. Returns status."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            status = self.snapshot().status
-            if status == "running" and self.snapshot().jpeg:
-                return status
-            if status not in {"opening camera", "idle", "Reconnecting to the camera."}:
-                if status != "running":
-                    return status
-            time.sleep(0.2)
-        return self.snapshot().status
 
     def _retire_reader(self) -> None:
         self._generation += 1
@@ -1035,6 +1036,7 @@ class CounterSession:
                 if self._generation != generation:
                     return False
                 if self._jpeg is not None or _HELD_JPEG is not None:
+                    self._status = "Reconnecting to the camera."
                     return True
                 shown = public_address(source) if isinstance(source, str) else "this camera"
                 self._status = f"Could not open {shown}. Check the address, then press Connect again."
@@ -1184,6 +1186,10 @@ class CounterSession:
             if self._capture is capture:
                 self._capture = None
         capture.release()
+        if live and got_frame and not stop_event.is_set():
+            with self._lock:
+                if self._generation == generation:
+                    self._status = "Reconnecting to the camera."
         return (
             live
             and not stop_event.is_set()

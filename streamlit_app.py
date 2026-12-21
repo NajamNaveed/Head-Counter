@@ -15,6 +15,7 @@ import streamlit as st
 from door_counter import clock
 from door_counter.batches import (
     active_batch,
+    clear_batch,
     close_batch,
     create_batch,
     ensure_loaded,
@@ -23,13 +24,15 @@ from door_counter.batches import (
     open_batch,
 )
 from door_counter.db import (
+    camera_stopped,
     check_login,
+    set_camera_stopped,
     ensure_schema,
     load_active_camera,
     save_active_camera,
 )
 from door_counter.engine import DoorSettings, resolve_model_path
-from door_counter.session import CounterSession, running_session
+from door_counter.session import CounterSession, running_session, stop_all_sessions
 from door_counter.slip import render_slip, write_slip
 from door_counter.sources import list_cameras, preview_source, public_address
 
@@ -72,6 +75,11 @@ def _retire_session(previous: CounterSession | None) -> None:
     threading.Thread(target=_run, name="door-retire", daemon=True).start()
 
 
+def _flash(message: str) -> None:
+    """Confirmation that survives the rerun that follows a button."""
+    st.session_state.flash = message
+
+
 def _choice(value: str | None, fallback: str) -> str:
     return value if value else fallback
 
@@ -109,14 +117,18 @@ def _show_slip(batch_id: str) -> None:
 @st.dialog("Clear the live count?")
 def _confirm_reset() -> None:
     st.write(
-        "This sets In, Out and Inside back to 0 on this screen and clears the recent "
-        "crossings list. Saved batches and slips are not deleted."
+        "This sets In, Out and Inside to 0, including the open batch and its slip. "
+        "Closed batches are not changed."
     )
     keep, go = st.columns(2)
     if keep.button("Cancel", width="stretch", key="reset_cancel"):
         st.rerun()
     if go.button("Clear count", type="primary", width="stretch", key="reset_go"):
+        sheet = active_batch()
+        if sheet is not None:
+            clear_batch(sheet.id)
         _session().reset_counts()
+        _flash("Count cleared")
         st.rerun(scope="app")
 
 
@@ -136,6 +148,8 @@ def _confirm_close() -> None:
     if go.button("Close batch", type="primary", width="stretch", key="close_go"):
         close_batch(current.id)
         _session().set_batch(None)
+        _session().reset_counts()
+        _flash(f"Batch closed: {current.name}")
         st.rerun(scope="app")
 
 
@@ -308,8 +322,6 @@ html, body, .stApp, [data-testid="stSidebar"], button, input, textarea, select {
 .dhc-table td.in { color: var(--in); font-weight: 600; }
 .dhc-table td.out { color: var(--out); font-weight: 600; }
 .dhc-table th:last-child, .dhc-table td:last-child { text-align: right; }
-.dhc-meta { margin: 0.8rem 0 0; color: var(--ink-soft); font-size: 12.5px; line-height: 1.6; }
-.dhc-meta b { color: var(--ink); font-weight: 600; }
 
 [data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"] {
     background: var(--orange-deep);
@@ -357,7 +369,6 @@ iframe[data-testid="stIFrame"] { border-radius: 3px; }
 }
 </style>
 """
-_CONSOLE_CSS = _THEME_CSS
 _APP_CSS = _THEME_CSS
 
 
@@ -537,9 +548,12 @@ def _run_app() -> None:
         url = str(st.session_state.get("camera_url") or "").strip()
         network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://"))
         source: int | str
-        if kind == "Network" or network:
-            if not network:
-                st.session_state.start_error = "Paste a camera address, then press Connect."
+        if kind == "Network":
+            if not network or not _usable_network(url):
+                stop_all_sessions()
+                st.session_state.start_error = (
+                    "Not connected. Enter a full camera address starting with rtsp:// or http://."
+                )
                 st.session_state.counting = False
                 st.session_state.awaiting_camera = False
                 return False
@@ -559,13 +573,15 @@ def _run_app() -> None:
             if (
                 snap.jpeg
                 and snap.source_label == wanted
-                and snap.status in {"running", "Reconnecting to the camera.", "opening camera"}
+                and snap.status == "running"
             ):
                 st.session_state.awaiting_camera = False
                 st.session_state.counting = True
                 st.session_state.start_error = ""
                 st.session_state.mount_viewer = False
                 _remember_camera(source)
+                set_camera_stopped(False)
+                _flash("Camera is already connected")
                 return True
         st.session_state.awaiting_camera = False
         st.session_state.mount_viewer = True
@@ -581,17 +597,19 @@ def _run_app() -> None:
                 str(st.session_state.get("batch_name_input") or "").strip()
                 or clock.shift_name()
             )
+            _flash(f"Batch created: {sheet.name}")
         live.set_batch(sheet.id)
-        with live._lock:
-            live._stats["entered"] = sheet.entered
-            live._stats["exited"] = sheet.exited
-            live._stats["inside"] = max(0, sheet.entered - sheet.exited)
+        set_camera_stopped(False)
         try:
             live.start(source)
         except Exception as exc:
             st.session_state.start_error = str(exc)
             st.session_state.counting = False
             return False
+        with live._lock:
+            live._stats["entered"] = sheet.entered
+            live._stats["exited"] = sheet.exited
+            live._stats["inside"] = max(0, sheet.entered - sheet.exited)
         # Do not block Streamlit waiting for RTSP — fragments finish the handshake.
         # A frame we already have stays on screen; no opening banner.
         st.session_state.awaiting_camera = not bool(live.snapshot().jpeg)
@@ -602,19 +620,13 @@ def _run_app() -> None:
         return True
 
     def stop_camera() -> None:
-        live = _session()
-        forget = getattr(live, "forget_picture", None)
-        if forget is not None:
-            forget()
-        _retire_session(live)
+        set_camera_stopped(True)
+        stop_all_sessions()
         st.session_state.session = CounterSession()
         st.session_state.counting = False
         st.session_state.awaiting_camera = False
         st.session_state.start_error = ""
-        st.session_state.viewer_url = ""
-
-    def reset_tally() -> None:
-        _session().reset_counts()
+        _flash("Camera stopped. Press Connect to start again.")
 
     # Connect the saved camera as soon as the console opens. A new address
     # from Camera settings is stored and opened the same way.
@@ -624,6 +636,7 @@ def _run_app() -> None:
     if (
         not st.session_state.get("auto_connected")
         and not st.session_state.get("counting")
+        and not camera_stopped()
         and (kind_now != "Network" or _usable_network(saved_url))
     ):
         st.session_state.auto_connected = True
@@ -639,16 +652,19 @@ def _run_app() -> None:
         """
     )
 
+    message = st.session_state.pop("flash", None)
+    if message:
+        st.toast(message, icon=":material/check_circle:")
+
     @st.fragment(run_every="1s")
     def page_alerts() -> None:
         live = _session()
         snap = live.snapshot()
-        if snap.status == "running" or snap.jpeg:
+        if snap.status == "running":
             st.session_state.counting = True
             st.session_state.awaiting_camera = False
             st.session_state.start_error = ""
-            if snap.status == "running":
-                live.update_settings(current_settings())
+            live.update_settings(current_settings())
         elif st.session_state.get("awaiting_camera"):
             waited = time.time() - float(st.session_state.get("connect_started_at") or 0)
             if snap.status not in {
@@ -678,19 +694,26 @@ def _run_app() -> None:
             "finished",
             "Reconnecting to the camera.",
         }:
-            st.error(snap.status, title="Camera")
-        elif snap.status == "Reconnecting to the camera." and not snap.jpeg:
-            st.warning("Reconnecting to the camera.")
-        elif st.session_state.get("awaiting_camera") and not snap.jpeg:
-            st.info("Opening the camera…", icon=":material/hourglass_top:")
+            st.error(snap.status, title="Camera not connected")
 
     page_alerts()
+
+    def new_batch() -> None:
+        created = create_batch(str(st.session_state.get("batch_name_input") or "").strip())
+        live = _session()
+        live.set_batch(created.id)
+        live.reset_counts()
+        st.session_state.batch_name_input = ""
+        st.session_state.batch_pick = created.id
+        _flash(f"Batch created: {created.name}")
 
     @st.fragment(key="door_controls")
     def controls() -> None:
         pending_url = st.session_state.pop("pending_camera_url", None)
         if isinstance(pending_url, str) and pending_url.strip():
             st.session_state.camera_url = pending_url.strip()
+        if st.session_state.get("flash"):
+            st.rerun(scope="app")
         with st.sidebar:
             st.html(_logo_html(190) + '<hr class="ds-rule">')
             with st.expander("Camera", icon=":material/videocam:", expanded=not st.session_state.get("counting")):
@@ -720,16 +743,18 @@ def _run_app() -> None:
                         key="camera_index",
                     )
                     if st.button("Find cameras", key="find_cameras"):
-                        st.session_state.camera_indexes = list_cameras() or [0]
+                        found = list_cameras()
+                        st.session_state.camera_indexes = found or [0]
+                        _flash(f"Cameras found: {len(found)}" if found else "No camera found")
+                        st.rerun(scope="app")
                         st.rerun(scope="fragment")
                 connect_row = st.container(horizontal=True, gap="small")
                 with connect_row:
                     if st.button("Connect", type="primary", width="stretch", key="connect_camera"):
-                        connect_camera()
-                        # Mount the viewer once. Repeat Connect on a live camera
-                        # does not restart it and does not reload the page.
-                        if st.session_state.pop("mount_viewer", False):
-                            st.rerun(scope="app")
+                        if connect_camera():
+                            st.session_state.setdefault("flash", "Connecting to the camera")
+                        st.session_state.pop("mount_viewer", None)
+                        st.rerun(scope="app")
                     if st.button("Stop", width="stretch", key="stop_camera"):
                         stop_camera()
                         st.rerun(scope="app")
@@ -801,20 +826,17 @@ def _run_app() -> None:
                 )
                 batch_row = st.container(horizontal=True, gap="small")
                 with batch_row:
-                    if st.button("New batch", key="batch_new", width="stretch", type="primary"):
-                        name = str(st.session_state.get("batch_name_input") or "").strip()
-                        created = create_batch(name)
-                        live = _session()
-                        live.set_batch(created.id)
-                        live.reset_counts()
-                        st.rerun(scope="app")
-                    if st.button("Close batch", key="batch_close", width="stretch"):
+                    st.button(
+                        "New batch", key="batch_new", width="stretch", type="primary",
+                        on_click=new_batch,
+                    )
+                    if st.button("Close batch", key="batch_close", width="stretch", disabled=sheet is None):
                         _confirm_close()
                 recent = list_batches(12)
                 if recent:
                     st.html('<p class="dhc-sub">Saved batches</p>')
                     labels = {
-                        item.id: f"{'●' if item.status == 'open' else '○'} {item.name}"
+                        item.id: f"{item.name} ({item.status})"
                         for item in recent
                     }
                     picked = st.selectbox(
@@ -828,7 +850,10 @@ def _run_app() -> None:
                     with slip_row:
                         if st.button("View slip", key="batch_slip", width="stretch"):
                             _show_slip(str(picked))
-                        if st.button("Reopen", key="batch_open", width="stretch"):
+                        if st.button(
+                            "Reopen", key="batch_open", width="stretch",
+                            disabled=sheet is not None and str(picked) == sheet.id,
+                        ):
                             opened = open_batch(str(picked))
                             if opened is not None:
                                 live = _session()
@@ -838,6 +863,7 @@ def _run_app() -> None:
                                     live._stats["entered"] = opened.entered
                                     live._stats["exited"] = opened.exited
                                     live._stats["inside"] = max(0, opened.entered - opened.exited)
+                                _flash(f"Batch reopened: {opened.name}")
                             st.rerun(scope="app")
                 if st.button("Clear live count…", key="reset_tally", width="stretch"):
                     _confirm_reset()
@@ -870,32 +896,21 @@ def _run_app() -> None:
                 """
             )
 
+        @st.fragment(run_every="1s")
         def camera_view() -> None:
-            """One stable viewer. Pushing a new st.image every 0.4s made Streamlit
-            delete the file before the browser loaded it, so the picture 404'd
-            and the camera looked like it turned off."""
-            live = _session()
-            snap = live.snapshot()
-            _camera_stage(snap)
+            _camera_stage(_session().snapshot())
 
         def _camera_stage(snap) -> None:
             with st.container(border=True, key="camera_card"):
                 st.markdown("**Door camera**")
-                if snap.frame_url and snap.status != "idle":
-                    st.iframe(
-                        _camera_html(snap.frame_url),
-                        height=640,
-                        alt="Door camera",
-                    )
-                elif snap.status in {"opening camera", "Reconnecting to the camera."}:
-                    st.info(
-                        "Opening the camera…"
-                        if snap.status == "opening camera"
-                        else "Reconnecting to the camera…",
-                        icon=":material/hourglass_top:",
-                    )
-                elif snap.status not in {"idle", "finished", "running", "opening camera"}:
-                    st.warning(snap.status)
+                if snap.frame_url and snap.status == "running":
+                    st.iframe(_camera_html(snap.frame_url), height=640, alt="Door camera")
+                elif snap.status == "opening camera":
+                    st.info("Opening the camera…", icon=":material/hourglass_top:")
+                elif snap.status == "Reconnecting to the camera.":
+                    st.warning("Not connected. Trying to reconnect. Press Stop to give up.")
+                elif snap.status not in {"idle", "finished"} or st.session_state.get("start_error"):
+                    st.warning("Not connected. Check the camera address, then press Connect.")
                 else:
                     st.info(
                         "The camera is off. Open Camera in the sidebar and press Connect.",
@@ -910,23 +925,17 @@ def _run_app() -> None:
         def live_detail() -> None:
             live = _session()
             snap = live.snapshot()
-            # A reconnect used to flip this badge to "opening" while the
-            # picture was replaced. Keep counting while a frame is on screen.
-            quiet = bool(snap.jpeg) and snap.status in {
-                "opening camera",
-                "Reconnecting to the camera.",
-            }
-            counting = snap.status == "running" or quiet
+            counting = snap.status == "running"
             if counting:
                 state_dot, state_text = "on", "Live"
             elif snap.status == "opening camera":
                 state_dot, state_text = "warn", "Opening the camera"
             elif snap.status == "Reconnecting to the camera.":
-                state_dot, state_text = "warn", "Reconnecting"
-            elif snap.status == "idle":
+                state_dot, state_text = "bad", "Not connected, retrying"
+            elif snap.status == "idle" and not st.session_state.get("start_error"):
                 state_dot, state_text = "", "Camera off"
             else:
-                state_dot, state_text = "bad", "Camera error"
+                state_dot, state_text = "bad", "Not connected"
             with st.container(border=True, key="live_card"):
                 st.html(
                     '<div class="dhc-statusrow">'
@@ -963,18 +972,6 @@ def _run_app() -> None:
                     st.caption("Waiting for a head to cross the line.")
                 else:
                     st.caption("Connect the door camera to start counting.")
-                if counting:
-                    chosen = current_settings()
-                    pace = f"{snap.fps:.0f} frames per second" if snap.fps else "starting"
-                    st.html(
-                        '<p class="dhc-meta">'
-                        f"<b>Speed</b> {pace}<br>"
-                        f"<b>Line</b> {chosen.position:.0%} of the picture, inside is {chosen.inside}<br>"
-                        f"<b>Model</b> {escape(str(st.session_state.get('model_label') or 'YOLO26 Small'))}, "
-                        f"confidence {chosen.confidence:.2f}"
-                        "</p>"
-                    )
-
         with record:
             live_metrics()
             live_detail()

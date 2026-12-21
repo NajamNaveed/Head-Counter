@@ -293,11 +293,11 @@ def record_crossing(batch_id: str, direction: str, track_id: int = 0) -> BatchSh
     return batch
 
 
-def sync_totals(batch_id: str, entered: int, exited: int) -> BatchSheet | None:
+def clear_batch(batch_id: str) -> None:
+    """Set an open sheet back to zero."""
     batch = load_batch(batch_id)
     if batch is None or batch.status != "open":
-        return None
-    batch.entered = max(0, int(entered))
-    batch.exited = max(0, int(exited))
+        return
+    batch.entered = batch.exited = 0
+    batch.events = []
     save_batch(batch)
-    return batch

@@ -24,8 +24,8 @@ class SlipTests(unittest.TestCase):
         self.assertIn("Persons in", html)
         self.assertIn(">2<", html)
         self.assertIn(">1<", html)
-        self.assertIn("Person 197", html)
-        self.assertIn("Person 44", html)
+        self.assertIn("Person 1", html)
+        self.assertIn("Person 2", html)
         self.assertIn("afternoon &lt;shift&gt;", html)
         self.assertNotIn("afternoon <shift>", html)
         self.assertIn("4 Nov 2026, 11:13:14 AM", html)  # 12 hour, with seconds in the register

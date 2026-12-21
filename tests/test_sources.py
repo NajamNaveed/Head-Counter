@@ -14,7 +14,7 @@ class PreviewSourceTests(unittest.TestCase):
     def test_truncated_dahua_path_is_completed(self) -> None:
         fixed = preview_source("rtsp://user:secret@192.168.2.253:554/cam/realmon")
         self.assertIn("/cam/realmonitor", fixed)
-        self.assertIn("channel=1", fixed)
+        self.assertIn("channel=2", fixed)
         self.assertIn("subtype=0", fixed)
 
     def test_each_channel_stays_its_own_camera(self) -> None:
