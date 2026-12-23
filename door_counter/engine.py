@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 import os
 from pathlib import Path
+import re
 import time
 
 import cv2
@@ -28,7 +30,9 @@ from door_counter.humans import (
     human_detections,
     split_carried_people,
 )
+from door_counter import clock
 from door_counter.sources import use_os_certificates
+from door_counter.trace import TraceLog
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "models"
@@ -108,9 +112,18 @@ class DoorCounter:
         # skipped person can be seen in the captured frames.
         self._seen_bodies: list[tuple] = []
         self._counted_ids: set[int] = set()
+        # Ids for people the tracker has not confirmed yet. See _provisional_ids.
+        self._prov_memory: list[tuple[int, float, float]] = []
+        self._prov_next = 400_000
+        # DOOR_TRACE=1 records what the counter saw, as text, in data/trace/.
+        self.trace: TraceLog | None = None
+        if os.environ.get("DOOR_TRACE", "").strip().lower() in {"1", "true", "yes", "on"}:
+            self.trace = TraceLog(ROOT / "data" / "trace" / f"trace-{clock.now():%Y%m%d-%H%M%S}.jsonl")
 
     def close(self) -> None:
         self._model = None
+        if self.trace is not None:
+            self.trace.close()
 
     def reset(self) -> None:
         self.counter.reset()
@@ -181,7 +194,7 @@ class DoorCounter:
             self._trails.clear()
             self._line_key = line_key
 
-        tracker = str(TRACKER_CFG) if TRACKER_CFG.is_file() else "bytetrack.yaml"
+        tracker = _tracker_path(os.environ.get("DOOR_TRACK_HIGH", "").strip())
         # IMGSZ and FIT_WIDTH move together — a 640-wide picture letterboxed to
         # 512 loses detail twice. imgsz 640 measured a third slower on this CPU.
         predicted = model.track(
@@ -200,6 +213,8 @@ class DoorCounter:
         events = []
         if settings.counting:
             events = self.counter.update(people, line, sign)
+        if self.trace is not None:
+            self._write_trace(width, height, settings, people, events, len(boxes))
 
         styled = []
         for box in boxes:
@@ -363,15 +378,77 @@ class DoorCounter:
         self._counted_ids = {int(entry[0]) for entry in people}
         return people, boxes
 
+    def _provisional_ids(self, xyxy) -> list[int]:
+        """Stable ids for people the tracker has not confirmed yet.
+
+        On a frame where the tracker returns nothing, the detections come back
+        with no id. They used to be numbered 0, 1, 2 by their place in the list,
+        so "id 0" could be one person on one frame and somebody else a moment
+        later, which the counter reads as a person jumping across the hall.
+        Here each box keeps its id from the last such frame while it stays close,
+        and a person who is not close to any gets a new id that is never reused.
+        """
+        taken: set[int] = set()
+        ids: list[int] = []
+        points: list[tuple[int, float, float]] = []
+        order = sorted(range(len(xyxy)), key=lambda i: -(float(xyxy[i][3]) - float(xyxy[i][1])))
+        chosen: dict[int, int] = {}
+        for index in order:
+            x1, y1, x2, y2 = (float(v) for v in xyxy[index])
+            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            best, best_distance = None, 90.0
+            for ident, mx, my in self._prov_memory:
+                if ident in taken:
+                    continue
+                distance = ((cx - mx) ** 2 + (cy - my) ** 2) ** 0.5
+                if distance < best_distance:
+                    best, best_distance = ident, distance
+            if best is None:
+                best = self._prov_next
+                self._prov_next += 1
+            taken.add(best)
+            chosen[index] = best
+            points.append((best, cx, cy))
+        for index in range(len(xyxy)):
+            ids.append(chosen[index])
+        self._prov_memory = points
+        return ids
+
+    def _write_trace(self, width: int, height: int, settings, people: list, events: list, visible: int) -> None:
+        if self.trace is None:
+            return
+        self.trace.header(
+            width=width,
+            height=height,
+            orientation=settings.orientation,
+            position=settings.position,
+            inside=settings.inside,
+            deadband=5,
+            confirm_hits=1,
+            cool_frames=8,
+            confidence=settings.confidence,
+            model=self._model_name,
+            imgsz=IMGSZ,
+            det_conf=DET_CONF,
+            max_det=MAX_DET,
+            track_high=os.environ.get("DOOR_TRACK_HIGH", "") or "0.25 (default)",
+            started=clock.stamp(),
+        )
+        used = self._counted_ids
+        raw = [(b[0], b[1], b[2], b[3], b[4], b[5], 1 if b[0] in used else 0) for b in self._seen_bodies]
+        self.trace.frame(raw, people, [(e.direction, e.track_id) for e in events], visible)
+
     def _read_detections(self, predicted) -> list[Detection]:
         result_boxes = getattr(predicted, "boxes", None)
         if result_boxes is None or len(result_boxes) == 0:
             self._seen_bodies = []
+            self._prov_memory = []
             return []
         xyxy = result_boxes.xyxy.detach().cpu().numpy()
         if result_boxes.id is None:
-            track_ids = list(range(len(xyxy)))
+            track_ids = self._provisional_ids(xyxy)
         else:
+            self._prov_memory = []
             track_ids = result_boxes.id.detach().cpu().numpy().astype(int)
         classes = result_boxes.cls.detach().cpu().numpy().astype(int)
         confidences = result_boxes.conf.detach().cpu().numpy()
@@ -560,6 +637,32 @@ def resolve_model_path(model_name: str | None, model_dir: Path | None = None) ->
     if requested.is_file() or (requested.is_dir() and any(requested.glob("*.xml"))):
         return requested
     return folder / "yolo26s.pt"
+
+
+@lru_cache(maxsize=8)
+def _tracker_path(track_high: str = "") -> str:
+    """The tracker settings file. DOOR_TRACK_HIGH tries another score a person needs to start a track.
+
+    A person whose detector score stays under that number never gets a track, so
+    the counter never sees them cross. The shipped value is 0.25; lowering it is
+    an experiment, so this writes a copy of the file instead of editing it.
+    """
+    if not TRACKER_CFG.is_file():
+        return "bytetrack.yaml"
+    try:
+        value = float(track_high)
+    except ValueError:
+        return str(TRACKER_CFG)
+    if not 0.05 <= value <= 0.9:
+        return str(TRACKER_CFG)
+    target = ROOT / "data" / "trace" / f"tracker-high-{value:g}.yaml"
+    if not target.is_file():
+        text = re.sub(
+            r"^track_high_thresh:.*$", f"track_high_thresh: {value:g}", TRACKER_CFG.read_text(encoding="utf-8"), flags=re.M
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    return str(target)
 
 
 def fit_frame(frame: np.ndarray, max_width: int = FIT_WIDTH) -> np.ndarray:

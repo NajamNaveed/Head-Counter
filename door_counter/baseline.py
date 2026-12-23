@@ -114,11 +114,17 @@ def stamp(image, at: float, entered: int, exited: int, banner: str = "") -> None
         cv2.putText(image, banner, (10, height - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (80, 255, 120), 2, cv2.LINE_AA)
 
 
-def run(clip: Path, settings: DoorSettings, *, limit: int, preview: Path | None = None) -> list[Row]:
+def run(
+    clip: Path, settings: DoorSettings, *, limit: int, preview: Path | None = None, trace: Path | None = None
+) -> list[Row]:
     capture = cv2.VideoCapture(str(clip))
     if not capture.isOpened():
         raise SystemExit(f"Could not open {clip}")
     counter = DoorCounter()
+    if trace is not None:
+        from door_counter.trace import TraceLog
+
+        counter.trace = TraceLog(trace)
     rows: list[Row] = []
     clip_fps = capture.get(cv2.CAP_PROP_FPS)
     if not clip_fps or clip_fps != clip_fps or clip_fps < 1:
@@ -264,6 +270,12 @@ def main() -> None:
         "Drawing makes the run a little slower, so read speed from a run without it.",
     )
     parser.add_argument(
+        "--trace",
+        type=Path,
+        default=None,
+        help="Save a text record of every box and crossing (no pictures) for door_counter.replay.",
+    )
+    parser.add_argument(
         "--tolerance",
         type=float,
         default=DEFAULT_TOLERANCE,
@@ -293,7 +305,7 @@ def main() -> None:
         model_name=args.model,
         counting=True,
     )
-    rows = run(clip, settings, limit=args.limit, preview=args.preview)
+    rows = run(clip, settings, limit=args.limit, preview=args.preview, trace=args.trace)
     if not rows:
         raise SystemExit(f"{clip} produced no frames")
     report(
