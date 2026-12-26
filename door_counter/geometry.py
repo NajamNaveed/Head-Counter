@@ -50,6 +50,42 @@ class _Track:
     hold_side: int = 0
     vx: float = 0.0
     vy: float = 0.0
+    born: int = 0
+
+
+@dataclass
+class _Ghost:
+    """A person who has been counted, followed by position alone.
+
+    The tracker may hand a person a new id while they are still standing on the
+    line. The id is new but the body is not, so it must not be counted again.
+    The ghost remembers where the counted body was and where it was heading, and
+    hands "already counted" to whichever new id turns up there.
+    """
+
+    key: int
+    direction: str
+    label: int
+    hx: float
+    hy: float
+    fx: float
+    fy: float
+    vx: float = 0.0
+    vy: float = 0.0
+    missing: int = 0
+    born: int = 0
+
+
+import os as _os
+
+# How long "just counted" lasts, in seconds, so it means the same thing at any speed.
+_RECENT_SECONDS = float(_os.environ.get("DOOR_RECENT_S", "0.8"))
+_COOL_SECONDS = float(_os.environ.get("DOOR_COOL_S", "0.5"))
+_GHOST_GATE = 0.25  # share of the body's height a new id may sit from where the counted body should be
+_GHOST_MIN_GATE = 50.0
+_GHOST_MAX_GATE = 170.0
+_GHOST_LOST_SECONDS = 1.2
+_GHOST_LIFE_SECONDS = 10.0
 
 
 def door_line(
@@ -228,6 +264,10 @@ class PeopleCounter:
         # Person keys handed out after a label swap. Far above any tracker id,
         # so a key can never be mistaken for somebody's label.
         self._next_key = 1_000_000
+        self._ghosts: list[_Ghost] = []
+        self._points: dict[int, tuple[tuple[float, float], tuple[float, float]]] = {}
+        self._frame = 0
+        self._dt = 0.2
 
     def reset(self) -> None:
         self.tracks.clear()
@@ -235,6 +275,7 @@ class PeopleCounter:
         self._last_pos = None
         self._last_key = None
         self._recent.clear()
+        self._ghosts.clear()
         self.entered = 0
         self.exited = 0
         self.events.clear()
@@ -245,6 +286,7 @@ class PeopleCounter:
         self._last_pos = None
         self._last_key = None
         self._recent.clear()
+        self._ghosts.clear()
 
     def inside_count(self, sign: int) -> int:
         return sum(
@@ -269,15 +311,21 @@ class PeopleCounter:
         people: list[tuple],
         line: Line,
         sign: int,
+        dt: float | None = None,
     ) -> list[Crossing]:
         seen: set[int] = set()
         fresh: list[Crossing] = []
         self._batch: list[tuple[int, str, float, float]] = []
         self._tick_locks()
+        self._frame += 1
+        if dt is not None and 0.0 < dt < 5.0:
+            self._dt = 0.7 * self._dt + 0.3 * dt
 
         band = min(5.0, max(2.0, self.deadband))
         newcomers: list[tuple[int, float, float, int]] = []
+        self._points = {int(person[0]): _ends(person) for person in people}
         self._untangle(people)
+        self._follow_ghosts(people, line)
 
         for person in people:
             track_id, cx, cy, _kind = _person_points(person)
@@ -291,6 +339,26 @@ class PeopleCounter:
                 newcomers.append((track_id, cx, cy, side, foot, head))
                 continue
 
+            if track.missing >= 1 and self._is_someone_else(track, cx, cy):
+                # Same id, but not where this person would be by now. It is
+                # where the last one was last seen: the next person has been
+                # given the old id. Start them fresh so they can count.
+                self._last_dir.pop(track_id, None)
+                self._last_dir.pop(int(track.person_key or track_id), None)
+                key = self._next_key
+                self._next_key += 1
+                track = _Track(
+                    cx=cx,
+                    cy=cy,
+                    side=side,
+                    path=[(cx, cy, side)] if side != 0 else [],
+                    person_key=key,
+                    hx=float(head[0]),
+                    hy=float(head[1]),
+                    head_side=_raw_side(line, float(head[0]), float(head[1])),
+                    born=self._frame,
+                )
+                self.tracks[track_id] = track
             track.missing = 0
             track.vx = 0.5 * track.vx + 0.5 * (cx - track.cx)
             track.vy = 0.5 * track.vy + 0.5 * (cy - track.cy)
@@ -443,6 +511,9 @@ class PeopleCounter:
                 vy=donor.vy,
             )
 
+        for track in self.tracks.values():
+            if track.born == 0:
+                track.born = self._frame
         for track_id in [tid for tid in self.tracks if tid not in seen]:
             track = self.tracks[track_id]
             track.missing += 1
@@ -456,6 +527,131 @@ class PeopleCounter:
                 self._last_dir.pop(key, None)
 
         return fresh
+
+    def _cool(self) -> int:
+        """Frames to hold off a reverse count after a count, worth _COOL_SECONDS of time."""
+        return max(2, round(_COOL_SECONDS / self._dt))
+
+    def _is_someone_else(self, track: _Track, cx: float, cy: float) -> bool:
+        """A track that went missing and came back where it was last seen, not where it was heading."""
+        speed = math.hypot(track.vx, track.vy)
+        if speed < 8.0:
+            return False
+        gap = track.missing + 1
+        expected_x = track.cx + track.vx * gap
+        expected_y = track.cy + track.vy * gap
+        off_path = math.hypot(cx - expected_x, cy - expected_y)
+        from_last = math.hypot(cx - track.cx, cy - track.cy)
+        if from_last > 2.0 * speed * gap + 120.0:
+            return True  # farther than anyone walking could have got in that time
+        return off_path > max(90.0, 2.5 * speed) and from_last < 0.6 * off_path
+
+    def _start_ghost(self, track_id: int, person_key: int, direction: str) -> None:
+        points = self._points.get(track_id)
+        if points is None:
+            return
+        (fx, fy), (hx, hy) = points
+        for ghost in self._ghosts:
+            if ghost.label == track_id or ghost.key == person_key:
+                ghost.direction, ghost.hx, ghost.hy, ghost.fx, ghost.fy, ghost.missing = direction, hx, hy, fx, fy, 0
+                return
+        mover = self.tracks.get(track_id)
+        self._ghosts.append(
+            _Ghost(
+                key=person_key,
+                direction=direction,
+                label=track_id,
+                hx=hx,
+                hy=hy,
+                fx=fx,
+                fy=fy,
+                vx=mover.vx if mover is not None else 0.0,
+                vy=mover.vy if mover is not None else 0.0,
+                born=self._frame,
+            )
+        )
+
+    def _follow_ghosts(self, people: list[tuple], line: Line) -> None:
+        """Keep each counted body marked, whatever id the tracker gives it next."""
+        if not self._ghosts:
+            return
+        here = {int(person[0]): _ends(person) for person in people}
+        lost_limit = max(2, round(_GHOST_LOST_SECONDS / self._dt))
+        life_limit = max(8, round(_GHOST_LIFE_SECONDS / self._dt))
+        young = max(2, round(0.5 / self._dt))
+        newborn = {
+            tid
+            for tid in here
+            if tid not in self.tracks
+            or (
+                not self.tracks[tid].last_dir
+                and 0 < self.tracks[tid].born
+                and self._frame - self.tracks[tid].born <= young
+            )
+        }
+        claimed: set[int] = set()
+        keep: list[_Ghost] = []
+        for ghost in self._ghosts:
+            if self._frame - ghost.born > life_limit:
+                continue
+            if ghost.label in here:
+                (fx, fy), (hx, hy) = here[ghost.label]
+                gap = ghost.missing + 1
+                off_path = math.hypot(hx - (ghost.hx + ghost.vx * gap), hy - (ghost.hy + ghost.vy * gap))
+                body = math.hypot(ghost.fx - ghost.hx, ghost.fy - ghost.hy)
+                allowed = max(110.0, 1.5 * min(_GHOST_MAX_GATE, max(_GHOST_MIN_GATE, _GHOST_GATE * body)))
+                if off_path <= allowed:
+                    ghost.vx, ghost.vy = 0.5 * ghost.vx + 0.5 * (hx - ghost.hx), 0.5 * ghost.vy + 0.5 * (hy - ghost.hy)
+                    ghost.hx, ghost.hy, ghost.fx, ghost.fy, ghost.missing = hx, hy, fx, fy, 0
+                    keep.append(ghost)
+                    continue
+                # The tracker has given this id to somebody else. The counted
+                # body is not this one; let it look for its own new id instead.
+                ghost.label = -1
+            ghost.missing += 1
+            if ghost.missing > lost_limit:
+                continue
+            keep.append(ghost)
+            size = math.hypot(ghost.fx - ghost.hx, ghost.fy - ghost.hy)
+            gate = min(_GHOST_MAX_GATE, max(_GHOST_MIN_GATE, _GHOST_GATE * size))
+            expected_x = ghost.hx + ghost.vx * ghost.missing
+            expected_y = ghost.hy + ghost.vy * ghost.missing
+            best, best_distance = None, gate
+            for tid in newborn - claimed:
+                (cfx, cfy), (hx, hy) = here[tid]
+                # The same body keeps about the same height in the picture.
+                height = math.hypot(cfx - hx, cfy - hy)
+                if size > 0 and not (0.6 <= height / size <= 1.7):
+                    continue
+                distance = math.hypot(hx - expected_x, hy - expected_y)
+                if distance < best_distance:
+                    best, best_distance = tid, distance
+            if best is None:
+                continue
+            claimed.add(best)
+            (fx, fy), (hx, hy) = here[best]
+            ghost.label, ghost.hx, ghost.hy, ghost.fx, ghost.fy, ghost.missing = best, hx, hy, fx, fy, 0
+            # The new id is the body that was already counted.
+            cx, cy = (fx + hx) / 2.0, (fy + hy) / 2.0
+            side = side_of(line, cx, cy, 2.0) or _raw_side(line, cx, cy)
+            self.tracks[best] = _Track(
+                cx=cx,
+                cy=cy,
+                side=side,
+                cool_down=max(0, self._cool() - (self._frame - ghost.born)),
+                last_dir=ghost.direction,
+                person_key=ghost.key,
+                path=[(cx, cy, side)] if side != 0 else [],
+                hx=hx,
+                hy=hy,
+                head_side=_raw_side(line, hx, hy),
+                vx=ghost.vx,
+                vy=ghost.vy,
+                born=self._frame,
+            )
+            self._last_dir[ghost.key] = ghost.direction
+            self._last_dir[best] = ghost.direction
+        self._ghosts = keep
 
     def _untangle(self, people: list[tuple]) -> None:
         """Undo a tracker label swap between two people.
@@ -782,17 +978,18 @@ class PeopleCounter:
         self._last_pos = (direction, x, y)
         self._last_key = person_key
         self._batch.append((track_id, direction, x, y))
-        ttl = max(self.cool_frames, 8)
+        ttl = max(2, round(_RECENT_SECONDS / self._dt))
         self._recent.append((direction, x, y, ttl, person_key, ttl))
         if track is not None:
             track.last_dir = direction
-            track.cool_down = self.cool_frames
+            track.cool_down = self._cool()
             track.person_key = person_key
             track.side = current
             track.cx, track.cy = x, y
             track.pending_dir = ""
             track.pending_side = 0
 
+        self._start_ghost(track_id, person_key, direction)
         event = Crossing(track_id=track_id, direction=direction)
         fresh.append(event)
         self.events.append(event)

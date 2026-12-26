@@ -112,6 +112,8 @@ class DoorCounter:
         # skipped person can be seen in the captured frames.
         self._seen_bodies: list[tuple] = []
         self._counted_ids: set[int] = set()
+        self.frame_dt: float | None = None
+        self._last_started: float | None = None
         # Ids for people the tracker has not confirmed yet. See _provisional_ids.
         self._prov_memory: list[tuple[int, float, float]] = []
         self._prov_next = 400_000
@@ -119,6 +121,7 @@ class DoorCounter:
         self.trace: TraceLog | None = None
         if os.environ.get("DOOR_TRACE", "").strip().lower() in {"1", "true", "yes", "on"}:
             self.trace = TraceLog(ROOT / "data" / "trace" / f"trace-{clock.now():%Y%m%d-%H%M%S}.jsonl")
+            print(f"[trace] recording to {self.trace.path}", flush=True)
 
     def close(self) -> None:
         self._model = None
@@ -177,6 +180,11 @@ class DoorCounter:
         annotate: bool = True,
     ) -> FrameResult:
         started = time.perf_counter()
+        # Seconds since the last picture. The counter measures "a moment ago" in
+        # seconds, so it behaves the same at 5 pictures a second as at 30.
+        # frame_dt is set when the pictures come from a file and wall time means nothing.
+        gap = self.frame_dt if self.frame_dt else (started - self._last_started if self._last_started else None)
+        self._last_started = started
         self.settings = settings
         model = self._ensure_model(settings.model_name)
         height, width = frame.shape[:2]
@@ -212,9 +220,9 @@ class DoorCounter:
         people, boxes = self._humans(predicted, frame, max(0.18, settings.confidence * 0.55))
         events = []
         if settings.counting:
-            events = self.counter.update(people, line, sign)
+            events = self.counter.update(people, line, sign, dt=gap)
         if self.trace is not None:
-            self._write_trace(width, height, settings, people, events, len(boxes))
+            self._write_trace(width, height, settings, people, events, len(boxes), gap)
 
         styled = []
         for box in boxes:
@@ -414,7 +422,9 @@ class DoorCounter:
         self._prov_memory = points
         return ids
 
-    def _write_trace(self, width: int, height: int, settings, people: list, events: list, visible: int) -> None:
+    def _write_trace(
+        self, width: int, height: int, settings, people: list, events: list, visible: int, dt: float | None = None
+    ) -> None:
         if self.trace is None:
             return
         self.trace.header(
@@ -436,7 +446,7 @@ class DoorCounter:
         )
         used = self._counted_ids
         raw = [(b[0], b[1], b[2], b[3], b[4], b[5], 1 if b[0] in used else 0) for b in self._seen_bodies]
-        self.trace.frame(raw, people, [(e.direction, e.track_id) for e in events], visible)
+        self.trace.frame(raw, people, [(e.direction, e.track_id) for e in events], visible, dt)
 
     def _read_detections(self, predicted) -> list[Detection]:
         result_boxes = getattr(predicted, "boxes", None)

@@ -41,7 +41,7 @@ class TraceLog:
         self._header_done = True
         self._put({"kind": "header", "version": 1, **fields})
 
-    def frame(self, raw: list, people: list, events: list, visible: int = 0) -> None:
+    def frame(self, raw: list, people: list, events: list, visible: int = 0, dt: float | None = None) -> None:
         """raw: (id, x1, y1, x2, y2, score, used) for every person box. people: what the counter was given."""
         index = self._index
         self._index += 1
@@ -55,6 +55,7 @@ class TraceLog:
                 "raw": [[int(b[0]), _r(b[1]), _r(b[2]), _r(b[3]), _r(b[4]), round(float(b[5]), 3), int(b[6])] for b in raw],
                 "people": [[int(p[0])] + [_r(v) for v in p[1:]] for p in people],
                 "events": [[e[0], int(e[1])] for e in events],
+                "dt": None if dt is None else round(float(dt), 4),
             }
         )
 

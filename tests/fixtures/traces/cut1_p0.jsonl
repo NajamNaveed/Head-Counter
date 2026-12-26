@@ -1,0 +1,1 @@
+{"kind":"header","version":1,"width":640,"height":720,"orientation":"horizontal","position":0.47,"inside":"above","deadband":5,"confirm_hits":1,"cool_frames":8,"confidence":0.3,"model":"yolo26s.pt","imgsz":512,"det_conf":0.08,"max_det":12,"track_high":"0.25 (default)","started":"2026-12-24 05:58:31"}

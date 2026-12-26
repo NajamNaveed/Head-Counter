@@ -38,7 +38,7 @@ def replay(path: Path, *, position: float | None = None, inside: str | None = No
         index, seen_at = int(row["i"]), float(row["t"])
         live += [(index, seen_at, e[0], int(e[1])) for e in row["events"]]
         people = [tuple(p) for p in row["people"]]
-        again += [(index, seen_at, e.direction, int(e.track_id)) for e in counter.update(people, line, sign)]
+        again += [(index, seen_at, e.direction, int(e.track_id)) for e in counter.update(people, line, sign, dt=row.get("dt"))]
     return live, again
 
 

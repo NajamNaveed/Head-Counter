@@ -115,7 +115,14 @@ def stamp(image, at: float, entered: int, exited: int, banner: str = "") -> None
 
 
 def run(
-    clip: Path, settings: DoorSettings, *, limit: int, preview: Path | None = None, trace: Path | None = None
+    clip: Path,
+    settings: DoorSettings,
+    *,
+    limit: int,
+    preview: Path | None = None,
+    trace: Path | None = None,
+    process_fps: float | None = None,
+    phase: int = 0,
 ) -> list[Row]:
     capture = cv2.VideoCapture(str(clip))
     if not capture.isOpened():
@@ -125,17 +132,27 @@ def run(
         from door_counter.trace import TraceLog
 
         counter.trace = TraceLog(trace)
+    counter.frame_dt = None  # set below, once the clip's own speed is known
     rows: list[Row] = []
     clip_fps = capture.get(cv2.CAP_PROP_FPS)
     if not clip_fps or clip_fps != clip_fps or clip_fps < 1:
         clip_fps = 25.0
     writer = None
     banner, banner_until = "", -1
+    # The live app cannot keep up with the camera: it counts the newest picture
+    # whenever it is free, a few times a second. process_fps reproduces that, so
+    # a clip is scored the way the live app would see it, not at full frame rate.
+    step = max(1, round(clip_fps / process_fps)) if process_fps else 1
+    counter.frame_dt = step / clip_fps
+    frame_index = -1
     try:
         while limit <= 0 or len(rows) < limit:
             ok, frame = capture.read()
             if not ok:
                 break
+            frame_index += 1
+            if frame_index % step != phase % step:
+                continue
             started = cv2.getTickCount()
             fitted = fit_frame(frame)
             result = counter.process(fitted, settings, annotate=preview is not None)
@@ -147,20 +164,20 @@ def run(
                     counted=set(counter._counted_ids),
                     events=[(event.track_id, event.direction) for event in result.events],
                     visible=result.visible,
-                    at=len(rows) / clip_fps,
+                    at=frame_index / clip_fps,
                 )
             )
             if preview is not None:
                 index = len(rows) - 1
                 if result.events:
                     names = ", ".join(event.direction.upper() for event in result.events)
-                    banner, banner_until = f"COUNTED {names}", index + int(clip_fps * 1.2)
+                    banner, banner_until = f"COUNTED {names}", index + max(1, int(clip_fps * 1.2 / step))
                 shown = result.image
                 stamp(shown, rows[-1].at, result.entered, result.exited, banner if index <= banner_until else "")
                 if writer is None:
                     preview.parent.mkdir(parents=True, exist_ok=True)
                     height, width = shown.shape[:2]
-                    writer = cv2.VideoWriter(str(preview), cv2.VideoWriter_fourcc(*"mp4v"), clip_fps, (width, height))
+                    writer = cv2.VideoWriter(str(preview), cv2.VideoWriter_fourcc(*"mp4v"), clip_fps / step, (width, height))
                 writer.write(shown)
             if len(rows) % 25 == 0:
                 print(f"  frame {len(rows)}  visible={result.visible}", flush=True)
@@ -270,6 +287,18 @@ def main() -> None:
         "Drawing makes the run a little slower, so read speed from a run without it.",
     )
     parser.add_argument(
+        "--fps",
+        type=float,
+        default=None,
+        help="Count only this many pictures per second, like the live app does (about 5). Default: every picture.",
+    )
+    parser.add_argument(
+        "--phase",
+        type=int,
+        default=0,
+        help="With --fps: which of the pictures in each group to count (0 to 5 at 5 fps). The live app lands on any of them.",
+    )
+    parser.add_argument(
         "--trace",
         type=Path,
         default=None,
@@ -305,7 +334,7 @@ def main() -> None:
         model_name=args.model,
         counting=True,
     )
-    rows = run(clip, settings, limit=args.limit, preview=args.preview, trace=args.trace)
+    rows = run(clip, settings, limit=args.limit, preview=args.preview, trace=args.trace, process_fps=args.fps, phase=args.phase)
     if not rows:
         raise SystemExit(f"{clip} produced no frames")
     report(
