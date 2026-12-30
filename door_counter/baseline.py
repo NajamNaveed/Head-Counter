@@ -123,7 +123,16 @@ def run(
     trace: Path | None = None,
     process_fps: float | None = None,
     phase: int = 0,
+    prep=None,
+    on_frame=None,
+    quiet: bool = False,
 ) -> list[Row]:
+    """Run a clip through the counter.
+
+    prep(frame) may crop or fix each picture first. on_frame(done, total, seconds,
+    annotated_picture, result) is called after every counted picture, which is how
+    the test lab shows progress and keeps pictures to look at.
+    """
     capture = cv2.VideoCapture(str(clip))
     if not capture.isOpened():
         raise SystemExit(f"Could not open {clip}")
@@ -144,6 +153,8 @@ def run(
     # a clip is scored the way the live app would see it, not at full frame rate.
     step = max(1, round(clip_fps / process_fps)) if process_fps else 1
     counter.frame_dt = step / clip_fps
+    total = max(1, -(-int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0) // step))
+    annotate = preview is not None or on_frame is not None
     frame_index = -1
     try:
         while limit <= 0 or len(rows) < limit:
@@ -154,8 +165,8 @@ def run(
             if frame_index % step != phase % step:
                 continue
             started = cv2.getTickCount()
-            fitted = fit_frame(frame)
-            result = counter.process(fitted, settings, annotate=preview is not None)
+            fitted = fit_frame(prep(frame) if prep is not None else frame)
+            result = counter.process(fitted, settings, annotate=annotate)
             ms = (cv2.getTickCount() - started) / cv2.getTickFrequency() * 1000.0
             rows.append(
                 Row(
@@ -167,27 +178,32 @@ def run(
                     at=frame_index / clip_fps,
                 )
             )
-            if preview is not None:
+            shown = None
+            if annotate:
                 index = len(rows) - 1
                 if result.events:
                     names = ", ".join(event.direction.upper() for event in result.events)
                     banner, banner_until = f"COUNTED {names}", index + max(1, int(clip_fps * 1.2 / step))
                 shown = result.image
                 stamp(shown, rows[-1].at, result.entered, result.exited, banner if index <= banner_until else "")
+            if on_frame is not None:
+                on_frame(len(rows), total, rows[-1].at, shown, result)
+            if preview is not None:
                 if writer is None:
                     preview.parent.mkdir(parents=True, exist_ok=True)
                     height, width = shown.shape[:2]
                     writer = cv2.VideoWriter(str(preview), cv2.VideoWriter_fourcc(*"mp4v"), clip_fps / step, (width, height))
                 writer.write(shown)
-            if len(rows) % 25 == 0:
+            if len(rows) % 25 == 0 and not quiet:
                 print(f"  frame {len(rows)}  visible={result.visible}", flush=True)
     finally:
         capture.release()
         if writer is not None:
             writer.release()
         counter.close()
-    print(f"config imgsz={engine.IMGSZ} fit={engine.FIT_WIDTH} max_det={engine.MAX_DET} "
-          f"conf={engine.DET_CONF} iou={engine.DET_IOU} threads={engine.THREADS}")
+    if not quiet:
+        print(f"config imgsz={engine.IMGSZ} fit={engine.FIT_WIDTH} max_det={engine.MAX_DET} "
+              f"conf={engine.DET_CONF} iou={engine.DET_IOU} threads={engine.THREADS}")
     return rows
 
 

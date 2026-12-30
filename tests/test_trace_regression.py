@@ -7,6 +7,10 @@ them runs the real counting code on real input, so a change that makes a count
 worse shows up here, without a camera or a model.
 
 The numbers below are a floor. If a change improves the counter, raise them.
+
+To keep a new clip as a test: run it in the test lab, download the traces, put the .jsonl
+files in tests/fixtures/traces and its truth file in clips/<clip>.truth.txt. Then raise
+the floor to match what the counter now achieves on the larger set.
 """
 
 import glob
@@ -25,13 +29,18 @@ CLIP_FPS = 30.0
 
 
 def _truth_for(name: str) -> Path:
-    clip = name.split("_")[0]
-    return ROOT / "clips" / (f"{clip}.truth.txt" if clip.startswith("group") else f"cut-0{clip[3]}.truth.txt")
+    """clips/<clip>.truth.txt, for any clip name. The old cut1..cut5 fixtures map to cut-01..cut-05."""
+    clip = re.sub(r"_(?:p\d|30fps)$", "", name)
+    plain = ROOT / "clips" / f"{clip}.truth.txt"
+    if plain.is_file():
+        return plain
+    old_cut = re.fullmatch(r"cut(\d)", clip)
+    return ROOT / "clips" / (f"cut-0{old_cut.group(1)}.truth.txt" if old_cut else f"{clip}.truth.txt")
 
 
 def _replay(path: str):
     name = os.path.basename(path)[:-6]
-    match = re.match(r"(?:group\d|cut\d)_(?:p(\d)|(30fps))$", name)
+    match = re.search(r"_(?:p(\d)|(30fps))$", name)
     step, phase = (1, 0) if match.group(2) else (6, int(match.group(1)))
     rows = [json.loads(line) for line in open(path, encoding="utf-8")]
     header = next(row for row in rows if row["kind"] == "header")

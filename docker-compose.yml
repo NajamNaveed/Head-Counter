@@ -27,6 +27,7 @@ services:
       db:
         condition: service_healthy
     environment:
+      DOOR_TEST_LAB: "1"
       # The service name replaces 127.0.0.1 inside the container network.
       DOOR_DATABASE_URL: postgresql://admin:admin@db:5432/door_counter
       DOOR_VIEWER_BIND: 0.0.0.0

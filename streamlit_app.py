@@ -469,6 +469,14 @@ def _run_app() -> None:
     if not st.session_state.get("signed_in"):
         _login_screen()
         return
+    # >>> test lab (temporary). Remove with: python -m door_counter.lab --remove
+    try:
+        from door_counter import lab as _lab
+    except ImportError:
+        _lab = None
+    if _lab is not None and _lab.show():
+        return
+    # <<< test lab
 
     st.session_state.setdefault("counting", False)
     st.session_state.setdefault("camera_indexes", [0])
