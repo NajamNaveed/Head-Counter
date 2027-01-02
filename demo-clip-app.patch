@@ -1,0 +1,50 @@
+diff --git a/streamlit_app.py b/streamlit_app.py
+index 414cd6a..a80368a 100644
+--- a/streamlit_app.py
++++ b/streamlit_app.py
+@@ -34,7 +34,7 @@ from door_counter.db import (
+ from door_counter.engine import DoorSettings, resolve_model_path
+ from door_counter.session import CounterSession, running_session, stop_all_sessions
+ from door_counter.slip import render_slip, write_slip
+-from door_counter.sources import list_cameras, preview_source, public_address
++from door_counter.sources import DEMO_LABEL, clip_path, list_cameras, preview_source, public_address
+ 
+ OPENVINO_MODEL = "yolo26s_openvino_model"
+ OPENVINO_LABEL = "YOLO26 Small (OpenVINO, faster)"
+@@ -374,6 +374,8 @@ _APP_CSS = _THEME_CSS
+ 
+ def _usable_network(url: str) -> bool:
+     lowered = (url or "").strip().lower()
++    if clip_path(url) is not None:
++        return True  # a recorded clip for a demo, typed where the camera address goes
+     if not lowered.startswith(("rtsp://", "rtsps://", "http://", "https://")):
+         return False
+     if "camera-ip" in lowered or "user:password@" in lowered:
+@@ -413,6 +415,8 @@ def _bind_saved_camera() -> None:
+ 
+ 
+ def _remember_camera(source: int | str) -> None:
++    if clip_path(source) is not None:
++        return  # a demo clip is never the camera to reconnect to on the next start
+     try:
+         if isinstance(source, int):
+             save_active_camera("local", str(source), "This computer")
+@@ -554,7 +558,7 @@ def _run_app() -> None:
+         st.session_state.start_error = ""
+         kind = _choice(st.session_state.get("camera_kind"), "Network")
+         url = str(st.session_state.get("camera_url") or "").strip()
+-        network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://"))
++        network = url.lower().startswith(("rtsp://", "rtsps://", "http://", "https://")) or clip_path(url) is not None
+         source: int | str
+         if kind == "Network":
+             if not network or not _usable_network(url):
+@@ -935,7 +939,8 @@ def _run_app() -> None:
+             snap = live.snapshot()
+             counting = snap.status == "running"
+             if counting:
+-                state_dot, state_text = "on", "Live"
++                demo = str(snap.source_label or "").startswith(DEMO_LABEL)
++                state_dot, state_text = ("warn", "Demo clip, not a live camera") if demo else ("on", "Live")
+             elif snap.status == "opening camera":
+                 state_dot, state_text = "warn", "Opening the camera"
+             elif snap.status == "Reconnecting to the camera.":

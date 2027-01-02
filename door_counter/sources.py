@@ -1,9 +1,12 @@
-"""Video sources: a bundled walking clip, a file, or a webcam."""
+"""Video sources: a camera, a webcam, or a recorded clip played as a demo."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import ssl
+import threading
+import time
 import urllib.request
 from urllib.parse import urlsplit, urlunsplit
 
@@ -33,10 +36,90 @@ def use_os_certificates() -> None:
         return
 
 
+CLIP_SUFFIXES = {".mp4", ".avi", ".mov", ".mkv", ".m4v"}
+DEMO_LABEL = "Demo clip"
+
+
+def clip_path(source: object) -> Path | None:
+    """The recorded clip a source points to, or None for a camera.
+
+    A demo is a clip typed where the camera address goes: data/demo/walk.mp4, a full
+    path, or file:///... It must be a video file that exists. Camera addresses
+    (rtsp://, http://) and webcam numbers are never mistaken for one.
+    """
+    if not isinstance(source, str):
+        return None
+    text = source.strip().strip('"').strip("'")
+    lowered = text.lower()
+    if lowered.startswith(("rtsp://", "rtsps://", "http://", "https://")):
+        return None
+    if lowered.startswith("file:///"):
+        text = text[8:] if os.name == "nt" else text[7:]
+    if Path(text).suffix.lower() not in CLIP_SUFFIXES:
+        return None
+    candidate = Path(text)
+    for path in (candidate, ROOT / candidate):
+        if path.is_file():
+            return path.resolve()
+    return None
+
+
+class ClipCapture:
+    """A recorded clip that behaves like a camera: it plays at its own speed, round and round.
+
+    A plain file would be read as fast as the computer can decode it. This waits between
+    pictures so the console sees the clip at the clip's own frame rate, like a live view.
+    Set DOOR_DEMO_LOOP=0 to play it once.
+    """
+
+    def __init__(self, path: Path, loop: bool | None = None) -> None:
+        import cv2
+
+        self._cv2 = cv2
+        self.path = path
+        self._capture = cv2.VideoCapture(str(path))
+        fps = self._capture.get(cv2.CAP_PROP_FPS) or 25.0
+        self._period = 1.0 / min(60.0, max(5.0, fps))
+        self._loop = (os.environ.get("DOOR_DEMO_LOOP", "1").strip().lower() not in {"0", "false", "no", "off"}) if loop is None else loop
+        self._due: float | None = None
+        self._lock = threading.Lock()
+
+    def isOpened(self) -> bool:  # noqa: N802 - the name OpenCV uses
+        return self._capture.isOpened()
+
+    def read(self):
+        now = time.perf_counter()
+        if self._due is None or now - self._due > 0.5:
+            self._due = now
+        wait = self._due - now
+        if wait > 0:
+            time.sleep(wait)
+        self._due += self._period
+        with self._lock:
+            ok, frame = self._capture.read()
+            if not ok and self._loop:
+                self._capture.set(self._cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, frame = self._capture.read()
+        return ok, frame
+
+    def get(self, prop: int) -> float:
+        return self._capture.get(prop)
+
+    def set(self, prop: int, value: float) -> bool:
+        return False  # a clip has no buffer to shrink
+
+    def release(self) -> None:
+        with self._lock:
+            self._capture.release()
+
+
 def public_address(source: int | str) -> str:
     """Camera address safe to show. The password is left out."""
     if isinstance(source, int):
         return f"Camera {source + 1}"
+    clip = clip_path(source)
+    if clip is not None:
+        return f"{DEMO_LABEL}: {clip.name}"
     parts = urlsplit(source)
     host = parts.hostname or ""
     if parts.port:
@@ -80,6 +163,10 @@ def open_capture(source: int | str):
         if capture.isOpened():
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         return capture
+
+    clip = clip_path(source)
+    if clip is not None:
+        return ClipCapture(clip)
 
     # Keep the live view near real time — no ffmpeg reordering buffer.
     # Timeouts are microseconds. This OpenCV build uses FFmpeg 7, which
